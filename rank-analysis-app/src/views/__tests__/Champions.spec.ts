@@ -1,202 +1,179 @@
-/**
- * 英雄榜页面：数据未就绪时的空态、段位切换重取、分路筛选与搜索接线（挂载真实组件）
- */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+// The Champions route is a Mayhem board. Keep lane/ranked sorting tests on
+// ChampionTierTable, and test real Mayhem datasets at this page boundary.
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import naive from 'naive-ui'
-
-vi.mock('@renderer/services/ipc', () => ({
-  getConfigByIpc: vi.fn(),
-  putConfigByIpc: vi.fn()
-}))
-vi.mock('@renderer/services/http', () => ({ assetPrefix: '' }))
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
-
-const messageMock = vi.hoisted(() => ({
-  success: vi.fn(),
-  error: vi.fn(),
-  warning: vi.fn(),
-  info: vi.fn()
-}))
-vi.mock('naive-ui', async importOriginal => {
-  const actual = await importOriginal<typeof import('naive-ui')>()
-  return { ...actual, useMessage: () => messageMock }
-})
-
 import { invoke } from '@tauri-apps/api/core'
-import { getConfigByIpc, putConfigByIpc } from '@renderer/services/ipc'
+import { mayhemData, mayhemError } from '@renderer/services/mayhem'
+import { publicRates } from '@renderer/services/mayhemStats'
+import { championOptions } from '@renderer/services/ai/champion-names'
 import Champions from '../Champions.vue'
-import type { ChampionMeta } from '@renderer/services/opgg'
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
+vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }))
+vi.mock('@renderer/services/http', () => ({ assetPrefix: '/assets' }))
 
-const mockInvoke = vi.mocked(invoke)
-
-function meta(id: number, position: string, o: Partial<ChampionMeta> = {}): ChampionMeta {
-  return {
-    championId: id,
-    position,
-    tier: 1,
-    rank: 3,
-    rankPrevPatch: 6,
-    winRate: 0.52,
-    pickRate: 0.08,
-    banRate: 0.03,
-    roleRate: 0.7,
-    isMainPosition: true,
-    ...o
-  }
-}
-
-let metas: ChampionMeta[]
-// 段位切换后 useOpggTier 会校验拿到的快照确实换了段位，mock 必须跟着变
-let currentTier = 'emerald_plus'
-let currentPosition = 'MIDDLE'
-
-async function settle(w: { vm: { $nextTick: () => Promise<void> } }) {
-  await new Promise(r => setTimeout(r, 0))
-  await w.vm.$nextTick()
-  await new Promise(r => setTimeout(r, 0))
-  await w.vm.$nextTick()
-}
-
-const stubs = {
-  Select: {
-    props: ['value', 'options'],
-    emits: ['update:value'],
-    template:
-      '<select :value="value" @change="$emit(\'update:value\', $event.target.value)">' +
-      '<option v-for="o in options" :key="o.value" :value="o.value">{{ o.label }}</option>' +
-      '</select>'
-  }
-}
-
-beforeEach(() => {
-  vi.clearAllMocks()
-  metas = [
-    meta(157, 'MIDDLE', { tier: 1, rank: 3 }),
-    meta(86, 'MIDDLE', { tier: 2, rank: 15 }),
-    meta(86, 'TOP', { isMainPosition: false, tier: 3, rank: 40 })
-  ]
-  currentTier = 'emerald_plus'
-  currentPosition = 'MIDDLE'
-  vi.mocked(getConfigByIpc).mockImplementation(async (key: string) => {
-    if (key === 'settings.opgg.tier') return currentTier
-    if (key === 'settings.opgg.position') return currentPosition
-    return undefined
-  })
-  // 切段位先写配置再重拉；useOpggTier 会校验拿到的快照确实换了段位，mock 必须跟着变
-  vi.mocked(putConfigByIpc).mockImplementation(async (key: string, value: unknown) => {
-    if (key === 'settings.opgg.tier') currentTier = value as string
-    if (key === 'settings.opgg.position') currentPosition = value as string
-  })
-  const status = () => ({
-    mode: 'ranked',
-    patch: '16.18',
-    fetchedAt: 0,
-    stale: false,
-    championCount: metas.length,
-    tier: currentTier
-  })
-  mockInvoke.mockImplementation(async (cmd: string) => {
-    if (cmd === 'list_champion_metas') return metas
-    if (cmd === 'get_champion_options') {
-      return [
-        { label: '德玛西亚之力', realName: '盖伦', value: 86, nickname: 'gl (Garen)' },
-        { label: '疾风剑豪', realName: '亚索', value: 157, nickname: 'yasuo (Yasuo)' }
-      ]
+const page = () =>
+  mount(Champions, {
+    global: {
+      plugins: [naive],
+      stubs: {
+        Drawer: { props: ['show'], template: '<aside v-if="show"><slot/></aside>' },
+        DrawerContent: { template: '<div><slot name="header"/><slot/></div>' }
+      }
     }
-    if (cmd === 'get_opgg_status' || cmd === 'update_opgg_data') return status()
-    return undefined
   })
+const champions = [
+  { champion_id: 526, id: 526, key: 'rell', tier: 2, rank: 5, name: '镕铁少女' },
+  { champion_id: 910, id: 910, key: 'hwei', tier: 2, rank: 4, name: '异画师' },
+  { champion_id: 4, id: 4, key: 'twistedfate', tier: 0, rank: 1, name: '卡牌大师' }
+]
+const board = () => ({
+  champions,
+  augments: [],
+  stale: false,
+  source: 'test',
+  patch: '16.24',
+  fetchedAt: Date.now() / 1000
 })
-
-const mountPage = () => mount(Champions, { global: { plugins: [naive], stubs } })
-
-describe('Champions.vue', () => {
-  it('只渲染配置里那条路的行', async () => {
-    const w = mountPage()
-    await settle(w)
-
-    // 夹具里 MIDDLE 两行、TOP 一行
-    expect(w.findAll('.champion-row')).toHaveLength(2)
-    expect(w.text()).toContain('16.18')
-    w.unmount()
-  })
-
-  it('配置里存的是别的路，就落在那条路上', async () => {
-    currentPosition = 'TOP'
-    const w = mountPage()
-    await settle(w)
-
-    expect(w.findAll('.champion-row')).toHaveLength(1)
-    expect(w.find('.champion-row').text()).toContain('盖伦')
-    w.unmount()
-  })
-
-  it('没设置过（空串）时落回中单', async () => {
-    currentPosition = ''
-    const w = mountPage()
-    await settle(w)
-
-    expect(w.findAll('.champion-row')).toHaveLength(2)
-    w.unmount()
-  })
-
-  it('切分路：写配置并只留该路的行', async () => {
-    const w = mountPage()
-    await settle(w)
-
-    const topTab = w.findAll('.position-tab').find(t => t.text() === '上单')!
-    await topTab.trigger('click')
-    await settle(w)
-
-    expect(putConfigByIpc).toHaveBeenCalledWith('settings.opgg.position', 'TOP')
-    expect(w.findAll('.champion-row')).toHaveLength(1)
-    w.unmount()
-  })
-
-  it('分路标签没有「全部分路」', async () => {
-    const w = mountPage()
-    await settle(w)
-
-    const tabs = w.findAll('.position-tab').map(t => t.text())
-    expect(tabs).toEqual(['上单', '打野', '中单', '下路', '辅助'])
-    w.unmount()
-  })
-
-  it('快照没数据时给「数据未就绪」，不渲染空表格', async () => {
-    metas = []
-    const w = mountPage()
-    await settle(w)
-
-    expect(w.text()).toContain('数据未就绪')
-    expect(w.find('.champion-table').exists()).toBe(false)
-    w.unmount()
-  })
-
-  it('搜索按名字 / 称号 / 别名过滤', async () => {
-    const w = mountPage()
-    await settle(w)
-
-    const input = w.find('input')
-    await input.setValue('疾风')
-    await settle(w)
-
-    expect(w.findAll('.champion-row')).toHaveLength(1)
-    expect(w.find('.champion-row').text()).toContain('亚索')
-    w.unmount()
-  })
-
-  it('切段位：写配置并重拉快照与榜单', async () => {
-    const w = mountPage()
-    await settle(w)
-    mockInvoke.mockClear()
-
-    const tierSelect = w.findAll('select')[0]
-    await tierSelect.setValue('master_plus')
-    await settle(w)
-
-    expect(mockInvoke).toHaveBeenCalledWith('update_opgg_data', { mode: 'ranked' })
-    expect(mockInvoke).toHaveBeenCalledWith('list_champion_metas', { mode: 'ranked' })
-    w.unmount()
-  })
+const rates = () => ({
+  championId: 0,
+  mode: 'aram-mayhem' as const,
+  provider: 'luandou' as const,
+  patch: '16.24',
+  source: 'test',
+  fetchedAt: Date.now() / 1000,
+  stale: false,
+  rows: champions.map((c, i) => ({
+    ...c,
+    title: ['芮尔', '彗', '崔斯特'][i],
+    tier: ['S', 'A', 'S'][i],
+    games: 500,
+    winRate: [0.57, 0.51, 0.54][i]
+  }))
+})
+enableAutoUnmount(afterEach)
+beforeEach(() => {
+  mayhemError.value = ''
+  mayhemData.value = board()
+  publicRates.value = rates()
+  championOptions.value = { 910: { value: 910, realName: '彗', label: '异画师', nickname: '画家' } }
+  vi.mocked(invoke)
+    .mockReset()
+    .mockImplementation(async (cmd, args) => {
+      const p = args as Record<string, unknown>
+      if (cmd === 'get_mayhem_data') return board()
+      if (cmd === 'get_mayhem_rates') return rates()
+      if (cmd === 'get_mayhem_items')
+        return {
+          championId: p.championId,
+          mode: 'aram-mayhem',
+          patch: '16.24',
+          fetchedAt: Date.now() / 1000,
+          groups: [
+            {
+              key: 'items',
+              rows: [{ items: [{ id: 1, name: '测试装备' }], play: 250, winRate: 0.6 }]
+            }
+          ]
+        }
+      if (cmd === 'get_mayhem_augments')
+        return {
+          ...rates(),
+          championId: p.championId,
+          provider: p.provider,
+          rows: Array.from({ length: 75 }, (_, i) => ({
+            id: i + 1,
+            name: '测试海克斯' + i,
+            desc: '技能说明',
+            tier: i % 4,
+            rarity: i % 2 ? 1 : 4,
+            games: 222,
+            winRate: 0.552
+          }))
+        }
+      if (cmd === 'get_asset_details') return []
+      throw Error('Unexpected command ' + cmd)
+    })
+})
+it('shows only tier groups in strength order and each hero once in rank order', async () => {
+  const w = page()
+  await flushPromises()
+  expect(w.findAll('.tier-group').map(g => g.attributes('data-tier'))).toEqual(['T0', 'T2'])
+  expect(w.findAll('.hero-tile').map(g => g.attributes('data-id'))).toEqual(['4', '910', '526'])
+  expect(w.findAll('.hero-tile img')).toHaveLength(3)
+  expect(invoke).not.toHaveBeenCalledWith('get_mayhem_augments', expect.anything())
+})
+it('selects one tier and can return to all champions', async () => {
+  const w = page()
+  await flushPromises()
+  await w.get('[data-filter="T2"]').trigger('click')
+  expect(w.findAll('.hero-tile')).toHaveLength(2)
+  await w.get('[data-filter="all"]').trigger('click')
+  expect(w.findAll('.hero-tile')).toHaveLength(3)
+})
+it('keeps distinct T0, T1, and empty T0 states as data changes', async () => {
+  const w = page()
+  await flushPromises()
+  mayhemData.value = { ...board(), champions: champions.map(c => ({ ...c, tier: 1 })) }
+  await flushPromises()
+  expect(w.find('.tier-group[data-tier="T0"]').exists()).toBe(false)
+  expect(w.get('.tier-group[data-tier="T1"]').findAll('button')).toHaveLength(3)
+  expect(w.text()).toContain('本期暂无')
+})
+it('switches to the independent rate board without relabeling the OP tier', async () => {
+  const w = page()
+  await flushPromises()
+  await w.get('[data-source="luandou"]').trigger('click')
+  expect(w.get('.tier-group').attributes('data-tier')).toBe('S')
+  expect(w.findAll('.hero-tile').map(g => g.attributes('data-id'))).toEqual(['526', '4', '910'])
+  expect(w.get('.hero-tile').text()).toContain('57.0%')
+})
+it('preserves search across providers and starts with a usable alternative when OP.GG fails', async () => {
+  mayhemData.value = null
+  vi.mocked(invoke).mockRejectedValue(Error('offline'))
+  const w = page()
+  await flushPromises()
+  expect(w.get('.tier-group').attributes('data-tier')).toBe('S')
+  await w.get('input').setValue('画家')
+  expect(w.findAll('.hero-tile')).toHaveLength(1)
+  mayhemData.value = board()
+  await flushPromises()
+  await w.get('[data-source="opgg"]').trigger('click')
+  expect(w.get('.hero-tile').attributes('data-id')).toBe('910')
+})
+it('opens the selected champion, requests equipment plus both augment pages, and searches past the first screen', async () => {
+  const w = page()
+  await flushPromises()
+  await w.get('.hero-tile[data-id="526"]').trigger('click')
+  await flushPromises()
+  expect(w.get('aside').text()).toContain('芮尔')
+  expect(w.get('aside').text()).toContain('测试装备')
+  expect(w.get('aside').text()).toContain('测试海克斯')
+  expect(w.get('aside').text()).toContain('55.2%')
+  expect(invoke).toHaveBeenCalledWith('get_mayhem_items', { championId: 526 })
+  for (const provider of ['opgg', 'luandou'])
+    expect(invoke).toHaveBeenCalledWith(
+      'get_mayhem_augments',
+      expect.objectContaining({ championId: 526, key: 'rell', provider })
+    )
+  await w.get('aside input').setValue('测试海克斯74')
+  expect(w.get('aside').text()).toContain('测试海克斯74')
+  expect(w.findAll('aside .augment-list article')).toHaveLength(1)
+})
+it('uses a readable text placeholder if the portrait cannot load', async () => {
+  const w = page()
+  await flushPromises()
+  await w.get('.hero-tile img').trigger('error')
+  expect(w.get('.hero-tile').text()).toContain('崔斯特')
+  expect(w.get('.hero-tile').find('.portrait-fallback').exists()).toBe(true)
+})
+it('clears an invalidated tier after refresh without unnecessarily clearing search', async () => {
+  const w = page()
+  await flushPromises()
+  await w.get('[data-filter="T2"]').trigger('click')
+  await w.get('input').setValue('芮尔')
+  mayhemData.value = { ...board(), champions: champions.map(c => ({ ...c, tier: 3 })) }
+  await flushPromises()
+  expect(w.get('.tier-group').attributes('data-tier')).toBe('T3')
+  expect(w.findAll('.hero-tile')).toHaveLength(1)
 })

@@ -1,3 +1,4 @@
+import { isLivePhase } from '@renderer/services/gamePhase'
 import { ref, readonly, onMounted, onUnmounted } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -37,10 +38,6 @@ export interface GameStateEvent {
   } | null
 }
 
-interface SessionData {
-  phase: string
-}
-
 // ─── module-level singleton state ─────────────────────────────────────────────
 // Framework.vue + SideNavigation.vue 都消费 useGameState；若每个组件 mount 时各注册
 // 一份 listener，event 会被分发到所有 handler（路由跳转、console.log、状态更新都跑
@@ -63,10 +60,8 @@ const reasonCode = ref<string | null>(null)
 const reasonMessage = ref<string | null>(null)
 
 let unlistenState: UnlistenFn | null = null
-let unlistenSession: UnlistenFn | null = null
 let listenerSetupPromise: Promise<void> | null = null
 let activeInstances = 0
-let lastPhase = ''
 
 function isStandaloneDetailRoute() {
   return getCurrentWindow().label.startsWith('match-detail-')
@@ -143,31 +138,21 @@ async function setupListeners() {
   // 1. 监听游戏状态 (连接/断开)
   unlistenState = await listen<GameStateEvent>('game-state-changed', event => {
     const state = event.payload
-    console.log('🎮 Game state changed:', state)
+    const previous = currentPhase.value
 
     isConnected.value = state.connected
-    currentPhase.value = state.phase
+    currentPhase.value = state.connected ? state.phase : null
     summoner.value = state.summoner
     reasonCode.value = state.reasonCode ?? null
     reasonMessage.value = state.reasonMessage ?? null
 
-    handleConnectionRoute(state)
-  })
-
-  // 2. 监听会话状态 (选人/游戏中)
-  unlistenSession = await listen<SessionData>('session-complete', event => {
-    const phase = event.payload.phase
-
-    if (phase !== lastPhase) {
-      if (
-        (phase === 'ChampSelect' || phase === 'InProgress' || phase === 'GameStart') &&
-        router.currentRoute.value.name !== 'Gaming'
-      ) {
-        console.log(`🎮 [Auto-Nav] Phase changed to ${phase}, navigating to Gaming...`)
-        router.push('/Gaming')
-      }
-      lastPhase = phase
+    // The gameflow heartbeat is authoritative. Session details can arrive
+    // before it, after the scoreboard, or after a disconnect.
+    if (isLivePhase(currentPhase.value) && currentPhase.value !== previous && state.summoner) {
+      if (router.currentRoute.value.name !== 'Gaming') void router.push('/Gaming')
+      return
     }
+    handleConnectionRoute(state)
   })
 
   console.log('✅ Game state listeners registered')
@@ -177,10 +162,6 @@ function teardownListeners() {
   if (unlistenState) {
     unlistenState()
     unlistenState = null
-  }
-  if (unlistenSession) {
-    unlistenSession()
-    unlistenSession = null
   }
   listenerSetupPromise = null
   console.log('🧹 Game state listeners cleaned up')

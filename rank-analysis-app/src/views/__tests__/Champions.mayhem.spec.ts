@@ -6,11 +6,19 @@ import { mayhemData, mayhemError } from '@renderer/services/mayhem'
 import Champions from '../Champions.vue'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
+vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }))
 vi.mock('@renderer/services/http', () => ({ assetPrefix: '' }))
 enableAutoUnmount(afterEach)
 const mountPage = () =>
   mount(Champions, {
-    global: { plugins: [naive], stubs: { MayhemRecommendations: true } }
+    global: {
+      plugins: [naive],
+      stubs: {
+        Drawer: { props: ['show'], template: '<aside v-if="show"><slot/></aside>' },
+        DrawerContent: { template: '<div><slot/></div>' },
+        MayhemItemRecommendations: true
+      }
+    }
   })
 function snapshot(patch = '16.18') {
   return {
@@ -44,36 +52,36 @@ beforeEach(() => {
 it('orders by Mayhem rank and supports names, titles and case-insensitive aliases', async () => {
   const w = mountPage()
   await flushPromises()
-  expect(w.findAll('.col-rank').map(x => x.text())).toEqual(['#', '2', '5'])
+  expect(w.findAll('.hero-tile').map(x => x.attributes('data-id'))).toEqual(['157', '86'])
   for (const term of ['疾风', '亚索', '快乐风男', ' yAsUo ']) {
     await w.get('input').setValue(term)
-    expect(w.findAll('.champion-row')).toHaveLength(1)
-    expect(w.get('.champion-row').text()).toContain('亚索')
+    expect(w.findAll('.hero-tile')).toHaveLength(1)
+    expect(w.get('.hero-tile').text()).toContain('亚索')
   }
   await w.get('input').setValue('无此英雄')
-  expect(w.findAll('.champion-row')).toHaveLength(0)
+  expect(w.findAll('.hero-tile')).toHaveLength(0)
   await w.get('input').setValue('')
-  expect(w.findAll('.champion-row')).toHaveLength(2)
+  expect(w.findAll('.hero-tile')).toHaveLength(2)
 })
 it('the refresh button requests a fresh snapshot and keeps the current filter', async () => {
   const w = mountPage()
   await flushPromises()
   await w.get('input').setValue('盖伦')
-  await w.get('button').trigger('click')
+  await w.get('.refresh-board').trigger('click')
   await flushPromises()
   expect(w.text()).toContain('16.19')
-  expect(w.findAll('.champion-row')).toHaveLength(1)
-  expect(w.get('.champion-row').text()).toContain('盖伦')
+  expect(w.findAll('.hero-tile')).toHaveLength(1)
+  expect(w.get('.hero-tile').text()).toContain('盖伦')
 })
 it('does not clear cached results on a failed refresh and accepts a later retry', async () => {
   const w = mountPage()
   await flushPromises()
   vi.mocked(invoke).mockRejectedValueOnce(Error('offline'))
-  await w.get('button').trigger('click')
+  await w.get('.refresh-board').trigger('click')
   await flushPromises()
-  expect(w.findAll('.champion-row')).toHaveLength(2)
+  expect(w.findAll('.hero-tile')).toHaveLength(2)
   expect(w.text()).toContain('暂时无法')
-  await w.get('button').trigger('click')
+  await w.get('.refresh-board').trigger('click')
   await flushPromises()
   expect(w.text()).toContain('16.19')
   expect(w.text()).not.toContain('暂时无法')
@@ -82,12 +90,12 @@ it('shows a retryable empty state until the existing background refresh succeeds
   vi.mocked(invoke).mockRejectedValue(Error('offline'))
   const w = mountPage()
   await flushPromises()
-  expect(w.find('.champion-table').exists()).toBe(false)
+  expect(w.find('.tier-group').exists()).toBe(false)
   expect(w.text()).toContain('数据未就绪')
   mayhemData.value = snapshot('16.20')
   await flushPromises()
   expect(w.text()).toContain('16.20')
-  expect(w.findAll('.champion-row')).toHaveLength(2)
+  expect(w.findAll('.hero-tile')).toHaveLength(2)
 })
 
 it('renders per-champion top five augments and replaces them on background refresh', async () => {
@@ -107,15 +115,14 @@ it('renders per-champion top five augments and replaces them on background refre
   mayhemData.value = withAugments('旧')
   const w = mountPage()
   await flushPromises()
-  const rows = w.findAll('.champion-row')
-  expect(rows[0].text()).toContain('暂无推荐')
-  expect(rows[1].findAll('.five img').map(el => el.attributes('alt'))).toEqual([
-    '旧1',
-    '旧6',
-    '旧5',
-    '旧4',
-    '旧3'
-  ])
+  await w.get('.hero-tile[data-id="86"]').trigger('click')
+  await flushPromises()
+  expect(
+    w
+      .findAll('aside .augment-list img')
+      .map(el => el.attributes('alt'))
+      .slice(0, 5)
+  ).toEqual(['旧1', '旧6', '旧5', '旧4', '旧3'])
   mayhemData.value = withAugments('新')
   await flushPromises()
   expect(w.text()).not.toContain('旧1')

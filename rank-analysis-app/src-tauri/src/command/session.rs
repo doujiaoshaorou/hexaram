@@ -65,8 +65,8 @@ use tauri::{AppHandle, Emitter};
 /// Session 任务全局序列号——**只允许最新任务推送事件**。
 ///
 /// WebSocket 监听器（`lcu::listener`）在 gameflow / 选人等事件上频繁触发
-/// [`get_session_data`]，每次都 spawn 一个并发任务。上一局结束（EndOfGame）
-/// 触发的任务要拉全部 10 人的战绩/段位、耗时数秒；紧接着新开一局的选人任务
+/// [`get_session_data`]，每次都 spawn 一个并发任务。上一局的慢请求可能
+/// 还在拉 10 人的战绩。紧接着新开一局的选人任务
 /// 很轻、先完成。若不做序列化，**旧局的慢任务会晚到并把上一局敌方数据覆盖回
 /// 前端**（表现为：新开一局时对局页仍显示上一局的敌方）。因此每个任务领取
 /// 递增序列号，推送前校验自己仍是最新——被更新任务超越的旧任务全部静默作废。
@@ -101,6 +101,9 @@ fn is_latest_task(counter: &AtomicU64, seq: u64) -> bool {
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionData {
+    /// A delayed event from an earlier snapshot must not restore a cleared roster.
+    #[serde(default)]
+    pub sequence: u64,
     pub phase: String,
     #[serde(rename = "type")]
     pub queue_type: String,
@@ -264,6 +267,22 @@ fn champ_select_to_one_player(
     }
 }
 
+// Both endpoints can keep a complete roster on the scoreboard. Clearing is a
+// normal result, independent of whether player profiles are still accessible.
+fn inactive_snapshot(phase: &str, sequence: u64) -> Option<SessionData> {
+    match phase {
+        "ChampSelect" | "GameStart" | "InProgress" | "Reconnect" => None,
+        _ => Some(SessionData {
+            phase: match phase {
+                "WaitingForStats" | "PreEndOfGame" | "EndOfGame" => phase.into(),
+                _ => String::new(),
+            },
+            sequence,
+            ..SessionData::default()
+        }),
+    }
+}
+
 /// 实际处理会话数据：拉取 phase/session、组队、补全玩家信息并依次推送事件。
 ///
 /// 这是内部核心处理函数，负责完整的会话数据获取和事件推送流程。
@@ -291,23 +310,23 @@ fn champ_select_to_one_player(
 /// 10. 处理历史对局记录
 /// 11. 发送完成事件
 async fn process_session_data(app_handle: AppHandle, seq: u64) -> Result<(), String> {
-    let my_summoner = Summoner::get_my_summoner().await?;
-
     let phase = get_phase().await?;
-    let valid_phases = ["ChampSelect", "InProgress", "PreEndOfGame", "EndOfGame"];
-    if !valid_phases.contains(&phase.as_str()) {
-        log::info!("Not in a valid game phase: {}", phase);
-        if !is_latest_task(&SESSION_TASK_SEQ, seq) {
-            return Ok(());
+    let finish = |empty: SessionData| {
+        if is_latest_task(&SESSION_TASK_SEQ, seq) {
+            app_handle
+                .emit("session-complete", &empty)
+                .map_err(|e| e.to_string())?;
         }
-        let empty_data = SessionData::default();
-        app_handle
-            .emit("session-complete", &empty_data)
-            .map_err(|e| e.to_string())?;
-        return Ok(());
+        Ok(())
+    };
+    if let Some(empty) = inactive_snapshot(&phase, seq) {
+        return finish(empty);
     }
-
     let mut session = Session::get_session().await?;
+    if let Some(empty) = inactive_snapshot(&session.phase, seq) {
+        return finish(empty);
+    }
+    let my_summoner = Summoner::get_my_summoner().await?;
 
     // 选人阶段的结构化视图（会话级阶段 + 双方已 ban 列表），随后写入 session_data.champ_select；
     // 非选人阶段 / 拉取失败时保持 None。
@@ -343,6 +362,7 @@ async fn process_session_data(app_handle: AppHandle, seq: u64) -> Result<(), Str
     let is_multi_team = game_mode == "CHERRY";
 
     let mut session_data = SessionData {
+        sequence: seq,
         phase: session.phase.clone(),
         queue_type: session.game_data.queue.queue_type.clone(),
         type_cn: QUEUE_TYPE_TO_CN
@@ -738,6 +758,7 @@ async fn process_subteam_parallel(
 ) -> Result<(), String> {
     #[derive(Serialize)]
     struct PlayerUpdate {
+        sequence: u64,
         #[serde(rename = "subteamId")]
         subteam_id: i32,
         index: usize,
@@ -829,6 +850,7 @@ async fn process_subteam_parallel(
                     assigned_position: player.assigned_position.clone(),
                 };
                 let update = PlayerUpdate {
+                    sequence: seq,
                     subteam_id,
                     index,
                     total,
@@ -906,6 +928,7 @@ async fn process_subteam_parallel(
         }
 
         let update = PlayerUpdate {
+            sequence: seq,
             subteam_id,
             index,
             total: players.len(),
@@ -1131,6 +1154,35 @@ mod tests {
     use super::*;
     use crate::lcu::api::champion_select::ChampSelectView;
     use crate::lcu::api::session::{GameData, OnePlayer, Queue, Session};
+
+    #[test]
+    fn stops_sending_players_from_the_end_screen_even_if_session_still_has_teams() {
+        for phase in [
+            "EndOfGame",
+            "PreEndOfGame",
+            "WaitingForStats",
+            "None",
+            "Lobby",
+            "Matchmaking",
+            "",
+        ] {
+            let cleared = inactive_snapshot(phase, 12).expect("non-live phase");
+            assert!(cleared.subteams.is_empty() && cleared.champ_select.is_none());
+            assert_eq!(cleared.queue_id, 0);
+            assert_eq!(cleared.sequence, 12);
+            assert_eq!(
+                cleared.phase,
+                if matches!(phase, "EndOfGame" | "PreEndOfGame" | "WaitingForStats") {
+                    phase
+                } else {
+                    ""
+                }
+            );
+        }
+        for active in ["ChampSelect", "GameStart", "InProgress", "Reconnect"] {
+            assert!(inactive_snapshot(active, 13).is_none());
+        }
+    }
 
     /// `champ_select` 应以 camelCase（`champSelect`/`myBans`/`theirBans`）序列化，
     /// 供前端直接消费选人阶段流视图。

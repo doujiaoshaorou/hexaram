@@ -48,9 +48,9 @@
  *
  * 横幅 phase 门禁回归（本文件第二个用例）：
  * 横幅曾经整块挂 `v-if="sessionData.phase === 'ChampSelect'"`，段位下拉因此只在选人期
- * 那几十秒内可见。真机反馈：用户想静下心比较段位数据的时刻往往在对局中/结算后，
+ * 那几十秒内可见。真机反馈：用户想静下心比较段位数据的时刻往往在对局中，
  * 选人期反而没空理会下拉。现改为横幅常驻、门禁下放到内部两块子内容（stepper/ban 条）
- * 各自的既有条件。`emitPhase('EndOfGame')` 用例验证非选人期下拉仍渲染、仍可用，
+ * 各自的既有条件。`emitPhase('InProgress')` 用例验证非选人期下拉仍渲染、仍可用，
  * 作为「不能把这层门禁加回横幅」的回归锚点。
  */
 
@@ -222,18 +222,18 @@ describe('Gaming.vue 选人期横幅段位下拉接线（挂载真实组件）',
   /**
    * 回归锚点：横幅曾经整块挂 `v-if="sessionData.phase === 'ChampSelect'"`，段位下拉
    * 只能在选人期那几十秒内出现——但真机反馈里用户切换段位的意图恰恰发生在
-   * 对局中/结算后（有空细看数据的时候），选人期反而没空理会下拉。横幅门禁已放开，
-   * 这里验证非选人期（用 EndOfGame 代表结算态）下拉依然渲染、依然是唯一写入路径
+   * 对局中（有空细看数据的时候），选人期反而没空理会下拉。横幅门禁已放开，
+   * 这里验证非选人期（用 InProgress 代表进行中）下拉依然渲染、依然是唯一写入路径
    * （单向 :value + @update:value，未退化回 v-model 双写空转）。
    * 若有人把那层 phase 门禁加回横幅，本用例会因 select 找不到而转红。
    */
-  it('phase 为 EndOfGame（非选人期）时：段位下拉仍渲染且仍可切换', async () => {
+  it('phase 为 InProgress（非选人期）时：段位下拉仍渲染且仍可切换', async () => {
     const w = mount(Gaming, {
       global: { plugins: [naive, testRouter], stubs }
     })
 
     await flush(w)
-    emitPhase('EndOfGame')
+    emitPhase('InProgress')
     await flush(w)
 
     const select = w.find('select')

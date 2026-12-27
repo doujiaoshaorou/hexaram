@@ -500,52 +500,33 @@ describe('composition', () => {
   describe('initModeOptions', () => {
     beforeEach(() => {
       vi.clearAllMocks()
-      // Reset modeOptions to default
-      modeOptions.value = [{ label: '全部', value: 0, key: 0 }]
     })
+    const supported = [
+      { label: '全部海克斯', value: 0, key: 0 },
+      { label: '普通海克斯', value: 2400, key: 2400 },
+      { label: '巅峰赛', value: 2410, key: 2410 },
+      { label: '经典版', value: 2450, key: 2450 }
+    ]
 
-    /**
-     * 测试：当成功获取游戏模式时应更新 modeOptions
-     */
-    it('should update modeOptions when game modes are fetched successfully', async () => {
-      const mockModes = [
-        { label: '全部', value: 0 },
-        { label: '排位赛', value: 420 },
-        { label: '大乱斗', value: 450 }
-      ]
-      vi.mocked(getGameModesByIpc).mockResolvedValue(mockModes)
-
+    it('keeps the dedicated Mayhem queues even when ranked queues are available', async () => {
+      vi.mocked(getGameModesByIpc).mockResolvedValue([{ label: '排位赛', value: 420 }])
       await initModeOptions()
-
-      expect(getGameModesByIpc).toHaveBeenCalled()
-      expect(modeOptions.value).toEqual([
-        { label: '全部', value: 0, key: 0 },
-        { label: '排位赛', value: 420, key: 420 },
-        { label: '大乱斗', value: 450, key: 450 }
-      ])
+      expect(modeOptions.value).toEqual(supported)
+      expect(getGameModesByIpc).not.toHaveBeenCalled()
     })
 
-    /**
-     * 测试：当获取游戏模式失败时应保持默认值
-     */
-    it('should keep default value when fetching game modes fails', async () => {
-      vi.mocked(getGameModesByIpc).mockRejectedValue(new Error('Network error'))
-
+    it('offers the same options before a client connects and when offline', async () => {
+      vi.mocked(getGameModesByIpc).mockRejectedValue(new Error('offline'))
+      expect(modeOptions.value).toEqual(supported)
       await initModeOptions()
-
-      expect(getGameModesByIpc).toHaveBeenCalled()
-      expect(modeOptions.value).toEqual([{ label: '全部', value: 0, key: 0 }])
+      expect(getGameModesByIpc).not.toHaveBeenCalled()
+      expect(modeOptions.value).toEqual(supported)
     })
 
-    /**
-     * 测试：当返回空数组时应更新为空数组
-     */
-    it('should update to empty array when no game modes returned', async () => {
+    it('keeps all filters usable when repeated initialization sees no client data', async () => {
       vi.mocked(getGameModesByIpc).mockResolvedValue([])
-
-      await initModeOptions()
-
-      expect(modeOptions.value).toEqual([])
+      await Promise.all([initModeOptions(), initModeOptions()])
+      expect(modeOptions.value).toEqual(supported)
     })
   })
 })

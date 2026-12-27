@@ -58,6 +58,7 @@ export interface ChampSelect {
 }
 
 export interface SessionData {
+  sequence?: number
   phase: string
   type: string
   typeCn: string

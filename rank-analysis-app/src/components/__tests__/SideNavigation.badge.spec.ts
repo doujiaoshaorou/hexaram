@@ -14,11 +14,14 @@ import type { Ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import naive from 'naive-ui'
 
-const h = vi.hoisted(() => ({ summoner: null as unknown as Ref<Record<string, unknown> | null> }))
+const h = vi.hoisted(() => ({
+  phase: null as unknown as Ref<string | null>,
+  summoner: null as unknown as Ref<Record<string, unknown> | null>
+}))
 vi.mock('@renderer/composables/useGameState', async () => {
   const { ref } = await import('vue')
   h.summoner = ref(null)
-  const currentPhase = ref(null)
+  const currentPhase = (h.phase = ref<string | null>(null))
   return { useGameState: () => ({ summoner: h.summoner, currentPhase }) }
 })
 
@@ -44,6 +47,28 @@ describe('SideNavigation 设置导航项的待裁决角标', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     h.summoner.value = null
+    h.phase.value = null
+  })
+  it('turns off the blue in-game indicator on the scoreboard while staying connected', async () => {
+    h.summoner.value = { puuid: 'test', gameName: '测试', tagLine: 'QA' }
+    const wrapper = mount(SideNavigation, { global: { plugins: [naive] } })
+    for (const phase of [
+      'ChampSelect',
+      'GameStart',
+      'InProgress',
+      'Reconnect',
+      'WaitingForStats',
+      'PreEndOfGame',
+      'EndOfGame',
+      'Lobby'
+    ]) {
+      h.phase.value = phase
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('.status-dot--blue').exists()).toBe(
+        ['ChampSelect', 'GameStart', 'InProgress', 'Reconnect'].includes(phase)
+      )
+    }
+    wrapper.unmount()
   })
 
   it('keeps the client launcher visible on each offline menu page', async () => {

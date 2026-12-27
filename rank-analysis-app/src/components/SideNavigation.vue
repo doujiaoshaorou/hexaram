@@ -112,6 +112,7 @@
 </template>
 
 <script setup lang="ts">
+import { isLivePhase } from '@renderer/services/gamePhase'
 import router from '../router'
 import { getFirstPath } from '../router'
 import {
@@ -181,11 +182,7 @@ watch(
 )
 
 /** 游戏中：由 phase 状态判断（后端已推送），与路由无关 */
-const VALID_GAME_PHASES = ['ChampSelect', 'InProgress', 'PreEndOfGame', 'EndOfGame']
-const isInGame = computed(() => {
-  const p = currentPhase.value
-  return !!p && VALID_GAME_PHASES.includes(p)
-})
+const isInGame = computed(() => isConnected.value && isLivePhase(currentPhase.value))
 
 const toMe = () => {
   if (!isConnected.value) return

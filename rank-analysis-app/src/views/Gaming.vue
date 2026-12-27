@@ -5,7 +5,27 @@
   要写注释请放元素内部或这里。
 -->
 <template>
-  <template v-if="!sessionData.phase">
+  <div
+    v-if="!sessionData.phase && (ended || isSettlementPhase(currentPhase))"
+    class="game-finished"
+  >
+    <svg
+      width="44"
+      height="44"
+      viewBox="0 0 44 44"
+      fill="none"
+      aria-hidden="true"
+      stroke="currentColor"
+      stroke-width="2.5"
+    >
+      <circle cx="22" cy="22" r="19" opacity=".5" />
+      <path d="m13 22 6 6 12-13" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+    <h2>本局已结束</h2>
+    <p>战绩会在结算后自动同步。进入下一局选人时，这里会显示新阵容。</p>
+    <n-button type="primary" secondary @click="router.push('/MyRecords')">查看我的战绩</n-button>
+  </div>
+  <template v-else-if="!sessionData.phase">
     <LoadingComponent :hint="isConnected ? '进入英雄选择后这里会自动展示对局分析' : undefined">
       <!-- 已连接时不提示「启动客户端」——那会跟左下角的绿色连接灯自相矛盾 -->
       {{ isConnected ? '等待加入游戏...' : '未连接到客户端' }}
@@ -118,7 +138,7 @@
           </div>
           <div class="banner-meta">
             <template v-if="bannerPhaseLabel">{{ bannerPhaseLabel }} · </template
-            >{{ opggMode==='mayhem' ? '海克斯大乱斗' : sessionData.typeCn }}
+            >{{ opggMode === 'mayhem' ? '海克斯大乱斗' : sessionData.typeCn }}
             <template v-if="opggStatus">
               · OP.GG {{ opggStatus.patch
               }}<span v-if="opggStatus.stale" class="banner-stale">（数据滞后）</span>
@@ -173,7 +193,10 @@
           v-if="opggMode === 'mayhem'"
           :champion-id="myPlayer?.championId || 0"
         />
-        <MayhemItemRecommendations v-if="opggMode === 'mayhem'" :champion-id="myPlayer?.championId || 0" />
+        <MayhemItemRecommendations
+          v-if="opggMode === 'mayhem'"
+          :champion-id="myPlayer?.championId || 0"
+        />
         <BpDecisionBar
           v-if="opggMode !== 'mayhem'"
           :decision="bp.decision.value"
@@ -224,6 +247,7 @@
 </template>
 
 <script lang="ts" setup>
+import { isSettlementPhase } from '@renderer/services/gamePhase'
 import HexChampionPool from '@renderer/components/gaming/HexChampionPool.vue'
 import MayhemRecommendations from '@renderer/components/gaming/MayhemRecommendations.vue'
 import MayhemItemRecommendations from '@renderer/components/gaming/MayhemItemRecommendations.vue'
@@ -269,10 +293,10 @@ const STAGE_STEPS: Array<{ key: string; label: string }> = [
   { key: 'finalization', label: '确认' }
 ]
 
-const { sessionData, requestSessionData } = useSessionSync()
+const { sessionData, requestSessionData, ended } = useSessionSync()
 const tiersBySubteam = useSessionTiers(sessionData)
 const { getChampionUrl } = useAssetUrl()
-const { isConnected, summoner: mySummoner } = useGameState()
+const { isConnected, currentPhase, summoner: mySummoner } = useGameState()
 
 /** 自己的 puuid，用于在玩家卡上标出「我」 */
 const mySummonerPuuid = computed(() => mySummoner.value?.puuid ?? '')
@@ -308,26 +332,18 @@ const myChampionIds = computed(
  * 最后一次选人期快照。
  *
  * 离开选人期后后端不再下发 champSelect，sessionData.champSelect 会被 undefined 覆盖，
- * 但 ban 条与阶段条要留着供对局中/赛后回看，故前端自留一份。
+ * 对局中保留本局的 ban 条与阶段条，进入结算后清空。
  */
 const lastChampSelect = ref<ChampSelect | undefined>(undefined)
 
-// 新一局进入选人期时，新的 champSelect 数据还没到达——这个窗口里若不清掉快照，
-// 横幅会误显示上一局的 ban（比什么都不显示更糟：用户会以为那是本局的）。
-// phase 一变成 ChampSelect 立即清空，等新数据到达后由下面的 watch 重新填入。
+// Handle the phase and its snapshot together, regardless of the order in which
+// the two fields were assigned during a single session update.
 watch(
-  () => sessionData.phase,
-  (newVal, oldVal) => {
-    if (newVal === 'ChampSelect' && oldVal !== 'ChampSelect') {
+  [() => sessionData.phase, () => sessionData.champSelect],
+  ([phase, selection], [previous]) => {
+    if (!phase || (phase === 'ChampSelect' && previous !== 'ChampSelect'))
       lastChampSelect.value = undefined
-    }
-  }
-)
-
-watch(
-  () => sessionData.champSelect,
-  cs => {
-    if (cs !== undefined) lastChampSelect.value = cs
+    if (phase === 'ChampSelect' && selection) lastChampSelect.value = selection
   }
 )
 
@@ -346,18 +362,7 @@ const theirBans = computed(() => displayChampSelect.value?.theirBans ?? [])
 /** 任一方存在 ban 记录才展示 ban 条整块 */
 const hasBans = computed(() => myBans.value.length > 0 || theirBans.value.length > 0)
 
-/**
- * 横幅首段状态文案，随 sessionData.phase 变化（横幅不再限定选人期展示，见 Gaming.vue 模板）。
- * - `ChampSelect` → 选人中
- * - `GameStart` / `InProgress` → 对局中（`GameStart` 是选人结束到正式进圈前的过渡态，
- *   目前后端 `process_session_data` 的 `valid_phases` 未下发它，但 `useSessionSync`
- *   的重试/轮询逻辑仍多处按这个取值判断，这里一并纳入保持口径一致）
- * - `PreEndOfGame` / `EndOfGame` → 对局结束
- * - 其余取值（如 `Lobby`/`Matchmaking`/`ReadyCheck`）目前不会真正到达这里——
- *   `.gaming-page` 只在 `sessionData.phase` 非空时渲染，而后端只在上述四个阶段才会
- *   下发非空 phase，这里仅作防御性兜底：不编造一个无法验证含义的状态词，
- *   直接不给前缀，只显示 `typeCn`
- */
+/** 仅实时阶段显示对局横幅。 */
 const bannerPhaseLabel = computed(() => {
   switch (sessionData.phase) {
     case 'ChampSelect':
@@ -365,9 +370,8 @@ const bannerPhaseLabel = computed(() => {
     case 'GameStart':
     case 'InProgress':
       return '对局中'
-    case 'PreEndOfGame':
-    case 'EndOfGame':
-      return '对局结束'
+    case 'Reconnect':
+      return '正在重连'
     default:
       return ''
   }
@@ -442,6 +446,16 @@ let hasShownAITip = false
  * {@link useGamingAIAnalysis}。
  */
 const ai = useGamingAIAnalysis(sessionData, opggMode)
+watch(
+  () => sessionData.phase,
+  phase => {
+    if (!phase) {
+      showConfig.value = false
+      showAITooltip.value = false
+      ai.showPanel.value = false
+    }
+  }
+)
 
 /** 存规则进行中标志：防连点导致两次 reload 同一基线、后写覆盖先写丢规则 */
 const savingRule = ref(false)
@@ -580,6 +594,29 @@ onMounted(async () => {
 </script>
 
 <style lang="css" scoped>
+.game-finished {
+  min-height: 240px;
+  height: 100%;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 14px;
+  padding: 24px;
+  box-sizing: border-box;
+  text-align: center;
+}
+.game-finished svg {
+  color: var(--semantic-win-bright);
+}
+.game-finished h2,
+.game-finished p {
+  margin: 0;
+}
+.game-finished p {
+  margin-bottom: 6px;
+  color: var(--text-secondary);
+}
+
 .gaming-page {
   padding: var(--space-16);
   /* 右缘悬浮按钮（设置/AI）占一条竖向通道，多留白避免压在卡片内容上 */

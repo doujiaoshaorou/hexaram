@@ -3,7 +3,8 @@
  * 多小队模型（CLASSIC: 2 个 subteam，CHERRY: 1~8 个 subteam）
  */
 
-import { onMounted, onUnmounted, reactive, watch } from 'vue'
+import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { isLivePhase, isSettlementPhase } from '@renderer/services/gamePhase'
 import { listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
 import type {
@@ -251,14 +252,18 @@ export function useSessionSync() {
     }
   }
 
-  /**
-   * 新开一局：清空上一局残留的对局面板（尤其是敌方小队）并重新拉取。
-   *
-   * 结算后停留在对局页时，面板刻意保留上一局数据供复盘（空 phase 事件被忽略）。
-   * 但进入下一局选人时必须清场——否则在新数据到达前，右侧仍显示上一局的敌方。
-   * phase 置空让页面回到「等待加入游戏...」态，随后选人数据会立刻填充我方。
-   */
-  function resetForNewGame() {
+  let disposed = false
+  let sequence = 0
+  let closedThrough = 0
+  let lastMonitorPhase: string | undefined
+  const ended = ref(false)
+
+  function clearSession(finished = false) {
+    ended.value = finished
+    for (const timer of pendingTimers) clearTimeout(timer)
+    pendingTimers.clear()
+    retryCount = 0
+    cherryPollAttempts = 0
     sessionData.phase = ''
     sessionData.type = ''
     sessionData.typeCn = ''
@@ -268,8 +273,7 @@ export function useSessionSync() {
     sessionData.mySubteamId = 0
     sessionData.cherrySubteamsPending = false
     sessionData.champSelect = undefined
-    sessionData.subteams.splice(0, sessionData.subteams.length)
-    requestSessionData()
+    sessionData.subteams.splice(0)
   }
 
   let retryCount = 0
@@ -308,16 +312,14 @@ export function useSessionSync() {
   /**
    * CHERRY/斗魂模式专用轮询：直到 EOG 端点 ready（cherrySubteamsPending 转 false）才停。
    *
-   * 触发条件：CHERRY + 处于 InProgress / GameStart / PreEndOfGame / EndOfGame 之一 + 当前 pending=true
+   * 触发条件：CHERRY + 处于 实际对局阶段 + 当前 pending=true
    * 间隔：CHERRY_POLL_INTERVAL_MS
    * 上限：CHERRY_POLL_MAX_ATTEMPTS 次（一般几次内就能拿到权威分队）
    */
   let cherryPollAttempts = 0
   function pollCherrySubteams() {
     if (!sessionData.cherrySubteamsPending) return
-    const inGame = ['InProgress', 'GameStart', 'PreEndOfGame', 'EndOfGame'].includes(
-      sessionData.phase
-    )
+    const inGame = isLivePhase(sessionData.phase) && sessionData.phase !== 'ChampSelect'
     if (!inGame || sessionData.gameMode !== 'CHERRY') return
     if (cherryPollAttempts >= CHERRY_POLL_MAX_ATTEMPTS) return
     cherryPollAttempts++
@@ -325,74 +327,69 @@ export function useSessionSync() {
     trackedSetTimeout(pollCherrySubteams, CHERRY_POLL_INTERVAL_MS)
   }
 
+  function accept(data: SessionData, mode: 'basic' | 'full') {
+    if (
+      disposed ||
+      (data.sequence !== undefined &&
+        (data.sequence < sequence || (closedThrough > 0 && data.sequence <= closedThrough)))
+    )
+      return
+    if (data.sequence !== undefined) sequence = data.sequence
+    if (!isLivePhase(data.phase)) {
+      closedThrough = sequence
+      clearSession(isSettlementPhase(data.phase) || isSettlementPhase(lastMonitorPhase))
+      return
+    }
+    // While the monitor says the previous game has ended, a delayed push
+    // cannot reopen the board. On the next active phase we request a fresh one.
+    if (lastMonitorPhase !== undefined && !isLivePhase(lastMonitorPhase)) {
+      closedThrough = sequence
+      return
+    }
+    if (lastMonitorPhase === 'ChampSelect' && data.phase !== 'ChampSelect') return
+    if (data.phase === 'ChampSelect' && sessionData.phase !== 'ChampSelect') clearSession()
+    ended.value = false
+    applyMeta(data)
+    syncSubteams(sessionData.subteams, Array.isArray(data.subteams) ? data.subteams : [], mode)
+  }
+
+  async function subscribe<T>(name: string, handle: (payload: T) => void) {
+    const off = await listen<T>(name, event => {
+      if (!disposed) handle(event.payload)
+    })
+    if (disposed) off()
+    else unlisteners.push(off)
+  }
+
   onMounted(async () => {
-    unlisteners.push(
-      await listen<SessionData>('session-complete', event => {
-        const data = event.payload
-        if (!data.phase) return
-        applyMeta(data)
-        syncSubteams(
-          sessionData.subteams,
-          Array.isArray(data.subteams) ? data.subteams : [],
-          'full'
-        )
-      })
-    )
-
-    unlisteners.push(
-      await listen<SessionData>('session-basic-info', event => {
-        const data = event.payload
-        if (!data.phase) return
-        applyMeta(data)
-        syncSubteams(
-          sessionData.subteams,
-          Array.isArray(data.subteams) ? data.subteams : [],
-          'basic'
-        )
-      })
-    )
-
-    unlisteners.push(
-      await listen<Record<string, PreGroupMarkers>>('session-pre-group', event => {
-        updatePreGroupMarkers(sessionData.subteams, event.payload)
-      })
-    )
-
-    unlisteners.push(
-      await listen<{ subteamId: number; index: number; total: number; player: SessionSummoner }>(
+    await Promise.all([
+      subscribe<SessionData>('session-complete', data => accept(data, 'full')),
+      subscribe<SessionData>('session-basic-info', data => accept(data, 'basic')),
+      subscribe<Record<string, PreGroupMarkers>>('session-pre-group', markers => {
+        if (sessionData.phase) updatePreGroupMarkers(sessionData.subteams, markers)
+      }),
+      subscribe<{ subteamId: number; index: number; sequence?: number; player: SessionSummoner }>(
         'session-player-update',
-        event => {
-          const { subteamId, index, player } = event.payload
+        ({ subteamId, index, sequence: updateSeq, player }) => {
+          if (!sessionData.phase || (updateSeq !== undefined && updateSeq !== sequence)) return
           updatePlayerInSubteam(sessionData.subteams, subteamId, index, player)
         }
-      )
-    )
-
-    unlisteners.push(
-      await listen<string>('session-error', event => {
-        console.error('Session error:', event.payload)
-      })
-    )
-
-    // 监听 game_state_monitor 的可靠 phase 流（每 2s 轮询 + 变化即推）：
-    // 检测到进入选人（= 新开一局）且面板还挂着上一局数据时，立即清场重拉。
-    // 以 sessionData.phase !== 'ChampSelect' 防抖——若选人数据已先行到达则无需清。
-    let lastMonitorPhase = ''
-    unlisteners.push(
-      await listen<{ phase: string | null }>('game-state-changed', event => {
-        const phase = event.payload.phase ?? ''
-        if (
-          phase === 'ChampSelect' &&
-          lastMonitorPhase !== 'ChampSelect' &&
-          sessionData.phase !== 'ChampSelect'
-        ) {
-          resetForNewGame()
-        }
+      ),
+      subscribe<string>('session-error', message => console.error('Session error:', message)),
+      subscribe<{ phase: string | null; connected?: boolean }>('game-state-changed', state => {
+        const phase = state.connected === false ? '' : (state.phase ?? '')
+        const old = lastMonitorPhase
         lastMonitorPhase = phase
+        if (!isLivePhase(phase)) {
+          closedThrough = sequence
+          clearSession(isSettlementPhase(phase))
+        } else if (phase !== old && sessionData.phase !== phase) {
+          if (phase === 'ChampSelect' || !sessionData.phase) clearSession()
+          void requestSessionData()
+        }
       })
-    )
-
-    await requestSessionData()
+    ])
+    if (!disposed) await requestSessionData()
   })
 
   watch(
@@ -417,10 +414,11 @@ export function useSessionSync() {
   )
 
   onUnmounted(() => {
+    disposed = true
     for (const off of unlisteners) off()
     for (const id of pendingTimers) clearTimeout(id)
     pendingTimers.clear()
   })
 
-  return { sessionData, requestSessionData }
+  return { sessionData, requestSessionData, ended }
 }

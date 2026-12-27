@@ -172,6 +172,8 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             command::hexaram::get_mayhem_data,
             command::hexaram::get_hex_game_version,
             command::mayhem_items::get_mayhem_items,
+            command::mayhem_stats::get_mayhem_rates,
+            command::mayhem_stats::get_mayhem_augments,
             command::hexaram::get_hex_champion_pool,
             command::hexaram::sync_hex_history,
             command::hexaram::recover_hex_history,

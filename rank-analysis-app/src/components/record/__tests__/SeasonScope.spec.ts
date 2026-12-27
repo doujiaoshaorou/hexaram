@@ -52,10 +52,14 @@ vi.mock('@renderer/composables/useBreakpoint', () => ({
 vi.mock('../AiSearchResults.vue', () => ({ default: { template: '<div/>' } }))
 vi.mock('@renderer/composables/useTheme', () => ({ useTheme: () => ({ isDark: ref(true) }) }))
 vi.mock('@renderer/services/ai/champion-names', () => ({
+  championOptions: ref({}),
   loadChampionNames: async () => {},
   getChampionName: (id: number) => 'Hero' + id
 }))
-vi.mock('@renderer/services/mayhem', () => ({ getMayhem: async () => ({ augments: [] }) }))
+vi.mock('@renderer/services/mayhem', () => ({
+  mayhemData: ref(null),
+  getMayhem: async () => ({ augments: [] })
+}))
 vi.mock('@renderer/services/http', () => ({ assetPrefix: 'asset://test' }))
 vi.mock('../detailWindow', () => ({ useDetailOpener: () => ({ isOpening: () => false }) }))
 vi.mock('@renderer/composables/useRecordAssets', () => ({

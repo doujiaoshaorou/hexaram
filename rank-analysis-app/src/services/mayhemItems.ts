@@ -18,14 +18,22 @@ export interface MayhemItemBuild {
 }
 const cache = new Map<number, MayhemItemBuild>()
 const inflight = new Map<number, Promise<MayhemItemBuild>>()
-export function getMayhemItems(championId: number): Promise<MayhemItemBuild> {
+export function getMayhemItems(championId: number, force = false): Promise<MayhemItemBuild> {
   const hit = cache.get(championId)
-  if (hit && !hit.stale && Date.now() / 1000 - hit.fetchedAt < 3600) return Promise.resolve(hit)
+  const age = Date.now() / 1000 - (hit?.fetchedAt ?? 0)
+  if (!force && hit && !hit.stale && age >= 0 && age < 3600) return Promise.resolve(hit)
   let request = inflight.get(championId)
   if (!request) {
-    request = invoke<MayhemItemBuild>('get_mayhem_items', { championId })
+    request = invoke<MayhemItemBuild>(
+      'get_mayhem_items',
+      force ? { championId, force: true } : { championId }
+    )
       .then(build => {
-        if (build.championId !== championId || build.mode !== 'aram-mayhem')
+        if (
+          build.championId !== championId ||
+          build.mode !== 'aram-mayhem' ||
+          !Array.isArray(build.groups)
+        )
           throw new Error('装备推荐模式或英雄不匹配')
         cache.set(championId, build)
         return build

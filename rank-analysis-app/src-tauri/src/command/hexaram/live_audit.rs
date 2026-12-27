@@ -5,6 +5,32 @@ use crate::lcu::util::http::lcu_get;
 use std::collections::BTreeSet;
 
 #[tokio::test]
+#[ignore = "requires a running League client; reads phase and roster counts only"]
+async fn inspect_gameflow_read_only() {
+    use crate::lcu::util::http::lcu_get;
+    use serde_json::Value;
+    for step in 1..=2 {
+        let phase = lcu_get::<String>("/lol-gameflow/v1/gameflow-phase")
+            .await
+            .unwrap();
+        let session = lcu_get::<Value>("/lol-gameflow/v1/session")
+            .await
+            .unwrap_or_default();
+        let eog = lcu_get::<Value>("/lol-end-of-game/v1/eog-stats-block")
+            .await
+            .unwrap_or_default();
+        let data = &session["gameData"];
+        let count = |v: &Value| v.as_array().map_or(0, Vec::len);
+        println!("check={step} phase={phase} session_phase={} queue={} team_slots={}/{} end_screen={} same_game={}",
+            session["phase"],data["queue"]["id"],count(&data["teamOne"]),count(&data["teamTwo"]),eog["gameId"].is_number(),
+            eog["gameId"].is_number() && eog["gameId"] == data["gameId"]);
+        if step == 1 {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+    }
+}
+
+#[tokio::test]
 #[ignore = "requires a logged-in League client and HEXARAM_TEST_ARCHIVE; GET only"]
 async fn audit_own_history_read_only() -> Result<(), &'static str> {
     let path = std::path::PathBuf::from(

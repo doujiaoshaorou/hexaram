@@ -85,6 +85,7 @@ function answer(cmd: string): unknown {
 function loadingStates(w: ReturnType<typeof mount>) {
   return {
     identity: w.find('.user-record-identity-sk').exists(),
+    // 海克斯资料侧栏只展示身份与近期表现，不应挂载峡谷排位卡片。
     rank: w.findAllComponents(RankCard).map(c => c.props('loading')),
     recent: w.findComponent(RecentStatsTable).props('loading')
   }
@@ -104,11 +105,14 @@ describe('UserRecord.vue 骨架屏', () => {
     )
     const w = mount(UserRecord, { global: { plugins: [naive], stubs } })
     await flushPromises()
-    expect(loadingStates(w)).toEqual({ identity: true, rank: [true, true], recent: true })
+    expect(loadingStates(w)).toEqual({ identity: true, rank: [], recent: true })
 
+    expect(h.invoke).not.toHaveBeenCalledWith('get_user_tag_by_name', expect.anything())
     summoner.resolve(answer('get_summoner_by_name'))
     await flushPromises()
-    expect(loadingStates(w)).toEqual({ identity: false, rank: [false, false], recent: false })
+    expect(loadingStates(w)).toEqual({ identity: false, rank: [], recent: false })
+    expect(h.invoke.mock.calls.map(([cmd]) => cmd)).not.toContain('get_rank_by_name')
+    expect(w.text()).toContain('Alpha')
     w.unmount()
   })
 
@@ -124,11 +128,13 @@ describe('UserRecord.vue 骨架屏', () => {
     )
     h.route!.query = { name: 'Beta#2' }
     await flushPromises()
-    expect(loadingStates(w)).toEqual({ identity: true, rank: [true, true], recent: true })
+    expect(loadingStates(w)).toEqual({ identity: true, rank: [], recent: true })
 
     next.resolve({ ...(answer('get_summoner_by_name') as object), gameName: 'Beta' })
     await flushPromises()
     expect(loadingStates(w).identity).toBe(false)
+    expect(w.text()).toContain('Beta')
+    expect(w.text()).not.toContain('Alpha')
     w.unmount()
   })
 
@@ -140,7 +146,7 @@ describe('UserRecord.vue 骨架屏', () => {
     })
     const w = mount(UserRecord, { global: { plugins: [naive], stubs } })
     await flushPromises()
-    expect(loadingStates(w)).toEqual({ identity: false, rank: [false, false], recent: false })
+    expect(loadingStates(w)).toEqual({ identity: false, rank: [], recent: false })
     w.unmount()
   })
 
