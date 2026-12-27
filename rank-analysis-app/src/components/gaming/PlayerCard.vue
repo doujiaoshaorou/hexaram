@@ -42,12 +42,12 @@
     >
       <div class="custom-spin"></div>
     </div>
-    <n-flex v-else key="content" style="height: 100%" :wrap="false">
+    <div v-else key="content" class="player-layout">
       <!-- Left Side: Profile & History -->
       <div class="left-section">
         <!-- Profile -->
         <div class="profile-section">
-          <n-flex align="center" :wrap="false" class="profile-row">
+          <div class="profile-row">
             <div class="avatar-wrapper">
               <n-image
                 width="100%"
@@ -60,8 +60,9 @@
             </div>
 
             <div class="info-wrapper">
-              <n-flex align="center" :wrap="false" class="name-row">
+              <div class="name-row">
                 <n-button
+                  class="name-button"
                   text
                   @click="
                     searchSummoner(
@@ -73,6 +74,28 @@
                     {{ sessionSummoner?.summoner.gameName }}
                   </n-ellipsis>
                 </n-button>
+                <span class="tag-line">#{{ sessionSummoner?.summoner.tagLine }}</span>
+                <!-- 海克斯只显示 T 级，其他模式额外显示胜率。 -->
+                <n-tooltip v-if="opggBadge.label || opggRate" trigger="hover">
+                  <template #trigger>
+                    <span class="opgg-chip" :class="{ 'with-rate': opggRate }">
+                      <span
+                        v-if="opggBadge.label"
+                        class="opgg-chip-tier"
+                        :style="{ color: opggBadge.color, backgroundColor: opggBadge.bg }"
+                        >{{ opggBadge.label }}</span
+                      >
+                      <span v-if="opggRate" class="opgg-chip-rate" :class="opggWinRateClass">{{
+                        opggRate
+                      }}</span>
+                    </span>
+                  </template>
+                  {{
+                    opggMode === 'mayhem'
+                      ? 'OP.GG 普通模式英雄评级，巅峰赛与经典版仅供参考。'
+                      : 'OP.GG：该英雄在当前模式的梯度与全球胜率（非玩家个人胜率）'
+                  }}
+                </n-tooltip>
                 <n-tag v-if="isSelf" size="small" type="success" round :bordered="false">
                   我
                 </n-tag>
@@ -80,6 +103,7 @@
                   text
                   size="tiny"
                   class="copy-btn"
+                  aria-label="复制玩家名字和编号"
                   @click="
                     copy(sessionSummoner.summoner.gameName + '#' + sessionSummoner.summoner.tagLine)
                   "
@@ -93,38 +117,22 @@
                   :tag-line="sessionSummoner.summoner.tagLine"
                   size="small"
                 />
-              </n-flex>
+              </div>
 
-              <n-flex align="center" :size="[6, 2]" class="meta-row">
-                <span class="tag-line">#{{ sessionSummoner?.summoner.tagLine }}</span>
-                <n-flex v-if="opggMode !== 'mayhem'" align="center" class="tier-row">
+              <div class="profile-tags">
+                <n-flex
+                  v-if="opggMode !== 'mayhem'"
+                  align="center"
+                  :wrap="false"
+                  :size="4"
+                  class="tier-row"
+                >
                   <span v-if="imgUrl.includes('unranked')" class="tier-icon-placeholder">
                     <n-icon><HelpCircleOutline /></n-icon>
                   </span>
                   <LazyImg v-else class="tier-icon" :src="imgUrl" alt="tier" />
                   <span class="tier-text">{{ tierCn }}</span>
                 </n-flex>
-                <!-- 当前英雄的 OP.GG T 级/胜率 chip：opggMode 未传或无数据时不渲染（无占位） -->
-                <n-tooltip v-if="opggMeta" trigger="hover">
-                  <template #trigger>
-                    <span class="opgg-chip">
-                      <span
-                        v-if="opggBadge.label"
-                        class="opgg-chip-tier"
-                        :style="{ color: opggBadge.color, backgroundColor: opggBadge.bg }"
-                        >{{ opggBadge.label }}</span
-                      >
-                      <span class="opgg-chip-rate" :class="opggWinRateClass">{{
-                        opggMode === 'mayhem' ? '海克斯' : formatWinRate(opggMeta.winRate)
-                      }}</span>
-                    </span>
-                  </template>
-                  {{
-                    opggMode === 'mayhem'
-                      ? 'OP.GG 普通海克斯英雄评级；巅峰赛与经典版仅作参考。非个人胜率。'
-                      : 'OP.GG：该英雄在当前模式的梯度与全球胜率（非玩家个人胜率）'
-                  }}
-                </n-tooltip>
                 <PatchNoteBadge
                   v-if="opggMode !== 'mayhem'"
                   :champion-id="sessionSummoner.championId"
@@ -159,33 +167,37 @@
                     </n-tag>
                   </n-flex>
                 </n-popover>
-              </n-flex>
+                <n-tooltip v-if="sessionSummoner.preGroupMarkers?.name" trigger="hover">
+                  <template #trigger>
+                    <n-tag size="small" :type="sessionSummoner.preGroupMarkers.type as any">
+                      {{ sessionSummoner.preGroupMarkers.name }}
+                    </n-tag>
+                  </template>
+                  预组队：近期多次同队，大概率一起排的；编号仅区分不同组
+                </n-tooltip>
+                <n-tag
+                  v-if="sessionSummoner.meetGames?.length > 0"
+                  type="warning"
+                  size="small"
+                  round
+                >
+                  <n-popover trigger="hover">
+                    <template #trigger>遇见过 ×{{ sessionSummoner.meetGames.length }}</template>
+                    <MettingPlayersCard
+                      :meet-games="sessionSummoner.meetGames"
+                    ></MettingPlayersCard>
+                  </n-popover>
+                </n-tag>
+                <UnifiedTagRow
+                  :tags="sessionSummoner?.userTag?.tag || []"
+                  :puuid="sessionSummoner.summoner.puuid"
+                  :game-name="sessionSummoner.summoner.gameName"
+                  :tag-line="sessionSummoner.summoner.tagLine"
+                  summary-only
+                />
+              </div>
             </div>
-
-            <div class="profile-tags">
-              <n-tooltip v-if="sessionSummoner.preGroupMarkers?.name" trigger="hover">
-                <template #trigger>
-                  <n-tag size="small" :type="sessionSummoner.preGroupMarkers.type as any">
-                    {{ sessionSummoner.preGroupMarkers.name }}
-                  </n-tag>
-                </template>
-                预组队：近期多次同队，大概率一起排的；编号仅区分不同组
-              </n-tooltip>
-              <n-tag v-if="sessionSummoner.meetGames?.length > 0" type="warning" size="small" round>
-                <n-popover trigger="hover">
-                  <template #trigger>遇见过 ×{{ sessionSummoner.meetGames.length }}</template>
-                  <MettingPlayersCard :meet-games="sessionSummoner.meetGames"></MettingPlayersCard>
-                </n-popover>
-              </n-tag>
-              <UnifiedTagRow
-                :tags="sessionSummoner?.userTag?.tag || []"
-                :puuid="sessionSummoner.summoner.puuid"
-                :game-name="sessionSummoner.summoner.gameName"
-                :tag-line="sessionSummoner.summoner.tagLine"
-                :max-visible="tagMaxVisible"
-              />
-            </div>
-          </n-flex>
+          </div>
         </div>
 
         <!-- Match History Grid -->
@@ -196,7 +208,7 @@
       <div class="right-section">
         <PlayerStatsCard :recent="sessionSummoner.userTag.recentData" :is-dark="isDark" />
       </div>
-    </n-flex>
+    </div>
   </n-card>
 </template>
 
@@ -236,13 +248,7 @@ import {
   type ChampionMeta,
   type OpggMode
 } from '@renderer/services/opgg'
-import {
-  tierBadge,
-  formatWinRate,
-  playerCardPickStateClass,
-  isChampionSwap,
-  tagVisibleCap
-} from './championIntel'
+import { tierBadge, formatWinRate, playerCardPickStateClass, isChampionSwap } from './championIntel'
 
 interface Props {
   sessionSummoner: SessionSummoner
@@ -328,14 +334,6 @@ const isHiddenRecord = computed(
     (!props.sessionSummoner.summoner?.gameName || !props.sessionSummoner.summoner?.puuid)
 )
 
-/** 标签区可见系统标签上限：预组队/遇见过各按 2 名额折算（宽幅 chip 会把 OP.GG 胜率 chip 挤换行），规则见 tagVisibleCap */
-const tagMaxVisible = computed(() =>
-  tagVisibleCap(
-    !!props.sessionSummoner.preGroupMarkers?.name,
-    props.sessionSummoner.meetGames?.length > 0
-  )
-)
-
 const { isAramMode, balanceTags, overallBalanceStatus } = useAramBalance(
   toRef(() => props.sessionSummoner.championId),
   toRef(() => props.queueId)
@@ -343,7 +341,10 @@ const { isAramMode, balanceTags, overallBalanceStatus } = useAramBalance(
 
 /** 当前英雄的 OP.GG 元数据（T 级/胜率），驱动 chip；championId<=0 或 opggMode 未传时保持 null */
 const opggMeta = ref<ChampionMeta | null>(null)
-const opggBadge = computed(() => tierBadge(opggMeta.value?.tier ?? 0))
+const opggBadge = computed(() => tierBadge(opggMeta.value?.tier, props.opggMode))
+const opggRate = computed(() =>
+  props.opggMode === 'mayhem' || !opggMeta.value ? '' : formatWinRate(opggMeta.value.winRate)
+)
 /** 胜率语义色：>=52% 绿、<=48% 红，与 ChampionIntelCard 同一套规则 */
 const opggWinRateClass = computed(() => {
   const rate = opggMeta.value?.winRate
@@ -364,7 +365,8 @@ let lastOpggRequestKey = ''
 
 watch(
   () => [props.sessionSummoner.championId, props.opggMode, opggRevision.value] as const,
-  async ([championId, mode, rev]) => {
+  async ([championId, mode, rev], previous) => {
+    if (previous?.[1] !== mode) opggMeta.value = null
     const requestKey = `${championId}|${mode ?? ''}|${rev}`
     if (requestKey === lastOpggRequestKey) return
     lastOpggRequestKey = requestKey
@@ -385,6 +387,7 @@ watch(
 
 <style lang="css" scoped>
 .player-card {
+  container: player-card / inline-size;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -434,44 +437,72 @@ watch(
 }
 
 .profile-row {
+  display: flex;
+  align-items: center;
   gap: var(--space-10);
 }
 
-.name-row {
-  gap: var(--space-4);
+.info-wrapper {
+  flex: 1;
   min-width: 0;
-  /* nowrap 后兜底:空间不足时裁切而非涂过标签区(compact 密度) */
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  container-type: inline-size;
 }
 
-/* :deep 因为 .name-ellipsis 在 n-ellipsis 子组件根，scoped 属性不自动透传 */
-:deep(.name-ellipsis) {
-  /* 110px: 名称列最大宽度（窄屏限制），宽屏放开 */
-  max-width: clamp(110px, calc(110px + (100vw - 900px) * 60 / 2100), 170px);
-  /* 13→20px 随 viewport 平滑放大 (900→3000) */
+/* 名字允许省略。编号、评级和操作按钮始终作为完整单元留在同一行。 */
+.name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  white-space: nowrap;
+}
+
+.name-row > :not(.name-button) {
+  flex: none;
+}
+
+.name-row .name-button {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.name-ellipsis {
+  min-width: 0;
   font-size: clamp(13px, calc(13px + (100vw - 900px) * 7 / 2100), 20px);
   font-weight: 700;
 }
 
-/* 间距走模板里 n-flex 的 :size="[6, 2]"（n-flex 输出内联 gap，scoped 的 gap 声明会被覆盖、
- * 属于死代码）：横向 6px 同旧视觉；纵向 2px 收紧极窄窗口下胜率 chip 换行后的行距 */
-.meta-row {
+.profile-tags {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
+  gap: var(--space-4);
 }
 
-.tier-row {
-  gap: var(--space-4);
+.profile-tags:empty {
+  display: none;
+}
+
+@container (max-width: 240px) {
+  .name-row {
+    gap: var(--space-4);
+  }
 }
 
 /* 当前英雄 OP.GG T 级/胜率 chip：样式简化版复用 ChampionIntelCard 的 intel-tier/intel-winrate 语义 */
 .opgg-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
   font-size: var(--font-size-2xs);
-  padding: 0 var(--space-6);
   height: 18px;
   line-height: 18px;
+}
+
+.opgg-chip.with-rate {
+  gap: 4px;
+  padding: 0 var(--space-6);
   border-radius: 999px;
   background: rgba(128, 128, 128, 0.12);
 }
@@ -480,6 +511,10 @@ watch(
   font-weight: 700;
   padding: 0 4px;
   border-radius: 999px;
+}
+
+.opgg-chip-tier:only-child {
+  padding-inline: var(--space-6);
 }
 
 .opgg-chip-rate {
@@ -532,6 +567,12 @@ watch(
   color: var(--text-tertiary);
 }
 
+.player-layout {
+  display: flex;
+  height: 100%;
+  gap: var(--space-12);
+}
+
 .left-section {
   flex: 1;
   display: flex;
@@ -547,7 +588,23 @@ watch(
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
-  margin-left: var(--space-8);
+}
+
+/* 窄卡片让近期数据独占底部，给昵称和两列战绩保留足够宽度。 */
+@container player-card (max-width: 405px) {
+  .player-layout {
+    flex-direction: column;
+    height: auto;
+    gap: var(--space-4);
+  }
+
+  .left-section {
+    flex: none;
+  }
+
+  .right-section {
+    width: 100%;
+  }
 }
 
 .profile-section {
@@ -585,28 +642,8 @@ watch(
   line-height: 14px;
 }
 
-/* flex:1（非 0 1 auto）+ min-width:0：长名字/长版本号等不可控内容让位收缩，
- * 由 name-ellipsis 的 max-width 截断兜底，而不是把 .profile-tags 榨干 */
-.info-wrapper {
-  flex: 1;
-  min-width: 0;
-}
-
-.profile-tags {
-  /* 不再参与增长（原 flex:1 会抢占 .info-wrapper 让出的空间，导致标签区被压到几十像素内换行）；
-   * chip 数量已经过 tagMaxVisible 收纳上限，天然宽度可控，按内容大小占位即可 */
-  flex-shrink: 0;
-  min-width: 0;
-  display: flex;
-  /* 单行强制：标签经 maxVisible 收纳后不再换行，杜绝撑高与段位行重叠 */
-  flex-wrap: nowrap;
-  gap: var(--space-4);
-  justify-content: flex-end;
-  align-items: center;
-  padding-left: var(--space-8);
-}
-
 .copy-btn {
+  margin-left: auto;
   opacity: 0.6;
   transition: opacity var(--dur-fast) var(--ease-expo);
 }

@@ -83,6 +83,50 @@ beforeEach(() => {
 })
 
 describe('UnifiedTagRow', () => {
+  it('摘要只显示总数，点击后显示完整备注以及按警示优先排列的标签', async () => {
+    const store = usePlayerNotesStore()
+    const w = mount(UnifiedTagRow, {
+      props: { summaryOnly: true, tags: [], puuid: 'p', gameName: '测试玩家', tagLine: '12345' },
+      global: {
+        stubs: {
+          ...stubs,
+          Popover: {
+            props: ['show'],
+            emits: ['update:show'],
+            template: `<div>
+              <span @click="$emit('update:show', !show)"><slot name="trigger" /></span>
+              <slot v-if="show" />
+            </div>`
+          }
+        }
+      }
+    })
+    expect(w.find('.tag-summary').exists()).toBe(false)
+    await w.setProps({ tags: [t2('常用射手', true), t2('近期连败', false)] })
+    expect(w.get('.tag-summary').text()).toBe('标签 2')
+    const note = '这一条很长的备注只应在标签弹层中显示'
+    store.notes.p = { note, label: 'careful', gameName: '测试玩家', tagLine: '12345', updatedAt: 1 }
+    await w.vm.$nextTick()
+    expect(w.text()).toBe('标签 3')
+    const button = w.get('.tag-summary')
+    expect(button.attributes('aria-expanded')).toBe('false')
+    await button.trigger('click')
+    expect(button.attributes('aria-expanded')).toBe('true')
+    expect(w.text()).toContain(note)
+    expect(w.findAll('.unified-tag-chip').map(t => t.text())).toEqual(['近期连败', '常用射手'])
+    await w.setProps({ tags: [] })
+    expect(button.text()).toBe('标签 1')
+    expect(w.text()).toContain(note)
+    await button.trigger('keydown', { key: 'Escape' })
+    expect(button.attributes('aria-expanded')).toBe('false')
+    expect(w.text()).toBe('标签 1')
+    await button.trigger('click')
+    await w.setProps({ puuid: 'another-player', tags: [t2('其他标签', true)] })
+    expect(w.text()).toBe('标签 1')
+    expect(button.attributes('aria-expanded')).toBe('false')
+    w.unmount()
+  })
+
   it('渲染系统标签 chips（两个 tagName 都在文本中）', () => {
     const w = mountRow()
 

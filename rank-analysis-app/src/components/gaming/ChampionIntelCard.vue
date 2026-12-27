@@ -28,8 +28,8 @@
             :style="{ color: badge.color, backgroundColor: badge.bg }"
             >{{ badge.label }}</span
           >
-          <span class="intel-winrate" :class="winRateClass">{{
-            mode === 'mayhem' ? '海克斯评级' : formatWinRate(meta?.winRate)
+          <span v-if="mode !== 'mayhem'" class="intel-winrate" :class="winRateClass">{{
+            formatWinRate(meta?.winRate)
           }}</span>
           <PatchNoteBadge v-if="mode !== 'mayhem'" :champion-id="championId" :mode="mode" />
         </div>
@@ -85,7 +85,7 @@ const { getChampionUrl } = useAssetUrl()
 const name = ref('')
 const meta = ref<ChampionMeta | null>(null)
 const hints = ref<CounterHint[]>([])
-const badge = computed(() => tierBadge(meta.value?.tier ?? 0))
+const badge = computed(() => tierBadge(meta.value?.tier, props.mode))
 /** 未亮出英雄：走占位分支（虚线卡 + 居中 ❓） */
 const isEmpty = computed(() => !props.championId || props.championId <= 0)
 /** 胜率语义色：>=52% 绿、<=48% 红，其余用默认色（模板里不设 class） */
@@ -129,7 +129,7 @@ onUnmounted(() => {
 })
 
 /**
- * 上一次实际发起处理的请求标识（championId + myChampionIds 内容拼接）。
+ * 上一次实际发起处理的请求标识（英雄、阵容、模式、数据版本）。
  * Gaming.vue 的 computed 每次会话事件都会重新生成 myChampionIds 数组，
  * 引用必变但内容常不变；watch 用 `[championId, myChampionIds]` 数组做浅比较
  * 必然每次触发。这里做内容级去重：内容不变则整个回调直接跳过，避免每事件重拉。
@@ -137,8 +137,12 @@ onUnmounted(() => {
 let lastRequestKey = ''
 
 watch(
-  () => [props.championId, props.myChampionIds, opggRevision.value] as const,
-  async ([id, myIds, rev], oldSource) => {
+  () => [props.championId, props.myChampionIds, props.mode, opggRevision.value] as const,
+  async ([id, myIds, mode, rev], oldSource) => {
+    if (oldSource?.[2] !== mode) {
+      meta.value = null
+      hints.value = []
+    }
     // 真换人检测：与请求去重 key 无关，仅比较 championId 本身（oldSource 首次触发为 undefined）
     if (isChampionSwap(oldSource?.[0], id)) {
       triggerSwapFlash()
@@ -146,7 +150,7 @@ watch(
     // 内容级去重：id 与 myIds 拼接后的 key 未变化，说明本次触发只是引用抖动，直接跳过
     // rev 必须进 key：段位切换时 id 与 myIds 都没变，
     // 不带上它就会被内容级去重当成引用抖动而跳过，卡片永远停在旧段位数据
-    const requestKey = `${id}|${myIds.join(',')}|${rev}`
+    const requestKey = `${id}|${myIds.join(',')}|${mode}|${rev}`
     if (requestKey === lastRequestKey) return
     lastRequestKey = requestKey
 
@@ -161,11 +165,11 @@ watch(
     await loadChampionNames()
     if (lastRequestKey !== requestKeySnapshot) return
     name.value = getChampionName(id)
-    const fetchedMeta = await getChampionMeta(props.mode, id)
+    const fetchedMeta = await getChampionMeta(mode, id)
     if (lastRequestKey !== requestKeySnapshot) return
     meta.value = fetchedMeta
-    if (props.mode === 'ranked' && myIds.length > 0) {
-      const counters = await getLaneCounters(props.mode, [id, ...myIds])
+    if (mode === 'ranked' && myIds.length > 0) {
+      const counters = await getLaneCounters(mode, [id, ...myIds])
       if (lastRequestKey !== requestKeySnapshot) return
       hints.value = findCounterHints(id, [...myIds], counters)
     } else {

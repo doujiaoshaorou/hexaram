@@ -98,38 +98,6 @@ export function shouldRedirectToLoading(route: {
   return route.meta.offlineCapable !== true
 }
 
-function handleConnectionRoute(state: GameStateEvent) {
-  const currentRoute = router.currentRoute.value
-  const currentPath = currentRoute.path
-
-  // 独立详情窗有自己的生命周期，不参与主窗口的连接态导航（窗口 label 判断，
-  // 无法用路由 meta 表达，故单独前置）
-  if (isStandaloneDetailRoute()) {
-    return
-  }
-
-  if (state.connected && state.summoner) {
-    // 游戏客户端已连接，且当前在 Loading 页，则跳转首页 (Record)
-    if (currentPath === '/Loading') {
-      router.push({
-        path: '/MyRecords',
-        query: {
-          name: `${state.summoner.gameName}#${state.summoner.tagLine}`
-        }
-      })
-      console.log('📍 Auto navigated to Record page')
-    }
-  } else {
-    // 游戏客户端断开连接，跳转 Loading（离线可用页豁免）
-    if (shouldRedirectToLoading(currentRoute)) {
-      router.push({
-        path: '/Loading'
-      })
-      console.log('📍 Auto navigated to Loading page')
-    }
-  }
-}
-
 async function setupListeners() {
   if (isStandaloneDetailRoute()) {
     return
@@ -146,13 +114,21 @@ async function setupListeners() {
     reasonCode.value = state.reasonCode ?? null
     reasonMessage.value = state.reasonMessage ?? null
 
-    // The gameflow heartbeat is authoritative. Session details can arrive
-    // before it, after the scoreboard, or after a disconnect.
-    if (isLivePhase(currentPhase.value) && currentPhase.value !== previous && state.summoner) {
-      if (router.currentRoute.value.name !== 'Gaming') void router.push('/Gaming')
+    const route = router.currentRoute.value
+    if (!state.connected || !state.summoner) {
+      if (shouldRedirectToLoading(route)) void router.push('/Loading')
       return
     }
-    handleConnectionRoute(state)
+    // Loading owns the initial redirect, including a connection that arrived
+    // before it mounted. A competing push can cancel the live route.
+    if (route.path === '/Loading') return
+    if (
+      isLivePhase(currentPhase.value) &&
+      currentPhase.value !== previous &&
+      route.name !== 'Gaming'
+    ) {
+      void router.push('/Gaming')
+    }
   })
 
   console.log('✅ Game state listeners registered')

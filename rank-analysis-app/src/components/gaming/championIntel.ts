@@ -4,6 +4,8 @@
  * 与组件渲染解耦，便于单测覆盖 pick-state 分类、T 级徽章语义色、胜率格式化等纯计算。
  */
 
+import type { OpggMode } from '@renderer/services/opgg'
+
 /** 选人阶段 pick 态：未选中 / 意向 / 禁用中 / 选择中 / 已锁定 */
 export type PickState = 'none' | 'intent' | 'banning' | 'picking' | 'locked'
 
@@ -63,15 +65,26 @@ export function playerCardPickStateClass(state: string | undefined): string {
 
 /**
  * T 级数字 → 徽章文案、语义色 token 与背景色（pill chip 用）
- * @param tier - OP.GG 英雄强度分级（1 最强 ~ 5 最弱，0 表示无数据）
- * @returns 徽章文案（如 'T1'）、CSS 变量颜色、对应色 15% 透明度背景；tier 为 0 时全空
+ * @param tier - OP.GG 英雄强度分级，未取得数据时传 undefined
+ * @param mode - 仅海克斯榜单的 0 代表 T0，常规模式的 0 表示未评级
+ * @returns 徽章文案、CSS 变量颜色与背景色，未评级时全空
  * @example
  * ```ts
  * tierBadge(1) // { label: 'T1', color: 'var(--semantic-win)', bg: 'color-mix(...)' }
  * tierBadge(0) // { label: '', color: '', bg: '' }
  * ```
  */
-export function tierBadge(tier: number): { label: string; color: string; bg: string } {
+export function tierBadge(
+  tier: number | undefined,
+  mode?: OpggMode
+): { label: string; color: string; bg: string } {
+  if (tier === 0 && mode === 'mayhem') {
+    return {
+      label: 'T0',
+      color: 'var(--semantic-warn)',
+      bg: 'color-mix(in srgb, var(--semantic-warn) 15%, transparent)'
+    }
+  }
   switch (tier) {
     case 1:
       return {
@@ -124,30 +137,6 @@ export function tierBadge(tier: number): { label: string; color: string; bg: str
  */
 export function isChampionSwap(oldId: number | undefined, newId: number | undefined): boolean {
   return !!oldId && oldId > 0 && !!newId && newId > 0 && oldId !== newId
-}
-
-/**
- * PlayerCard 标签区可见系统标签上限
- *
- * 标签区（.profile-tags）是 flex-shrink:0 的硬占位，越宽越挤压中间信息列，
- * 信息列一窄 OP.GG 胜率 chip 就会从段位行被挤换行，卡片凭空高出一行。
- * 预组队/遇见过属于宽幅特殊 chip，各按 2 个系统标签名额折算：任一出现时
- * 系统标签（连败/连胜等）全部收进 +N popover，保住"信息列两行"结构。
- *
- * @param hasPreGroup - 是否有预组队标记 chip
- * @param hasMeet - 是否有「遇见过 ×N」chip
- * @returns 直接可见的系统标签数上限（0 表示全部收进 +N）
- * @example
- * ```ts
- * tagVisibleCap(false, false) // 2
- * tagVisibleCap(false, true) // 0（遇见过在场，连败等收进 +N）
- * ```
- */
-export function tagVisibleCap(hasPreGroup: boolean, hasMeet: boolean): number {
-  let cap = 2
-  if (hasPreGroup) cap -= 2
-  if (hasMeet) cap -= 2
-  return Math.max(cap, 0)
 }
 
 /**

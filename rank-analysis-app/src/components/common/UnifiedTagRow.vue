@@ -1,7 +1,7 @@
 <template>
-  <div class="unified-tag-row">
+  <div v-if="!summaryOnly || overflowCount" class="unified-tag-row">
     <!-- 备注 chip：有备注时排最前，hover 显示完整「[色档] 备注全文」 -->
-    <n-popover v-if="note" trigger="hover">
+    <n-popover v-if="note && !summaryOnly" trigger="hover">
       <template #trigger>
         <n-tag data-test="note-chip" size="small" round :type="noteMeta.naiveType">
           ✎ {{ note.note ? truncated(note.note) : noteMeta.text }}
@@ -17,13 +17,38 @@
       :tag="tag"
       @solidify="solidifyTag"
     />
-    <n-popover v-if="overflowTags.length > 0" trigger="click">
+    <n-popover
+      v-if="overflowCount"
+      v-model:show="overflowOpen"
+      trigger="click"
+      placement="bottom-start"
+    >
       <template #trigger>
-        <n-tag data-test="overflow-chip" size="small" round :bordered="false" class="overflow-chip">
-          +{{ overflowTags.length }}
+        <button
+          v-if="summaryOnly"
+          type="button"
+          class="tag-summary"
+          :aria-expanded="overflowOpen"
+          @keydown.esc="overflowOpen = false"
+        >
+          标签 {{ overflowCount }}
+        </button>
+        <n-tag
+          v-else
+          data-test="overflow-chip"
+          size="small"
+          round
+          :bordered="false"
+          class="overflow-chip"
+        >
+          +{{ overflowCount }}
         </n-tag>
       </template>
-      <div class="overflow-list">
+      <div class="overflow-list" @keydown.esc="overflowOpen = false">
+        <div v-if="summaryOnly && note" class="note-detail">
+          <n-tag size="small" round :type="noteMeta.naiveType">{{ noteMeta.text }}</n-tag>
+          <span v-if="note.note">{{ note.note }}</span>
+        </div>
         <UnifiedTagChip
           v-for="tag in overflowTags"
           :key="tag.tagName"
@@ -49,7 +74,7 @@
  *
  * @see issue #67（手动打备注费劲 → 系统先算标签、用户点一下固化）
  */
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { NPopover, NTag, useMessage } from 'naive-ui'
 import { usePlayerNotesStore } from '@renderer/pinia/playerNotes'
 import { getNoteLabelMeta } from '@renderer/types/domain/playerNote'
@@ -64,6 +89,7 @@ import UnifiedTagChip from './UnifiedTagChip.vue'
  * @property gameName - 游戏名（固化备注时冗余写入，供设置列表展示）
  * @property tagLine - 标签行
  * @property maxVisible - 最多可见系统标签数，超出收进 +N；不传 = 不限（战绩页/详情页行为不变）
+ * @property summaryOnly - 对局卡只展示标签总数，手动备注计为一条，点击后看全文
  */
 interface Props {
   tags: RankTag[]
@@ -71,6 +97,7 @@ interface Props {
   gameName: string
   tagLine: string
   maxVisible?: number
+  summaryOnly?: boolean
 }
 const props = defineProps<Props>()
 
@@ -84,10 +111,20 @@ const noteMeta = computed(() => getNoteLabelMeta(note.value?.label ?? 'normal'))
 
 /** 排序后的系统标签（bad 前 good 后，稳定） */
 const orderedTags = computed(() => orderTags(props.tags))
-/** 直接渲染的部分 */
-const visibleTags = computed(() => splitVisible(orderedTags.value, props.maxVisible).visible)
-/** 收进 +N popover 的部分 */
-const overflowTags = computed(() => splitVisible(orderedTags.value, props.maxVisible).overflow)
+const split = computed(() =>
+  splitVisible(orderedTags.value, props.summaryOnly ? 0 : props.maxVisible)
+)
+const visibleTags = computed(() => split.value.visible)
+const overflowTags = computed(() => split.value.overflow)
+const overflowCount = computed(
+  () => overflowTags.value.length + (props.summaryOnly && note.value ? 1 : 0)
+)
+
+// 卡片切换玩家或标签清空后，不能沿用上一位玩家的展开状态。
+const overflowOpen = ref(false)
+watch([() => props.puuid, () => overflowCount.value > 0], () => {
+  overflowOpen.value = false
+})
 
 /** 备注 chip 文本最多展示的字符数（全文放 hover popover） */
 const NOTE_PREVIEW_LEN = 8
@@ -159,10 +196,63 @@ defineExpose({ solidifyTag })
   color: var(--text-secondary);
 }
 
+.tag-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: 22px;
+  padding: 0 var(--space-8);
+  border: 1px solid var(--sunken-border);
+  border-radius: var(--radius-pill);
+  background: var(--glass-bg-mid);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tag-summary::after {
+  content: '';
+  width: 4px;
+  height: 4px;
+  margin-top: -2px;
+  border-right: 1px solid;
+  border-bottom: 1px solid;
+  transform: rotate(45deg);
+}
+
+.tag-summary[aria-expanded='true']::after {
+  margin-top: 2px;
+  transform: rotate(225deg);
+}
+
+.tag-summary[aria-expanded='true'],
+.tag-summary:hover,
+.tag-summary:focus-visible {
+  color: var(--text-primary);
+  background: var(--glass-bg-high);
+}
+
 .overflow-list {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-4);
   max-width: 240px;
+  max-height: min(320px, 60vh);
+  overflow-y: auto;
+}
+
+.note-detail {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-6);
+  width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.note-detail > :first-child {
+  flex-shrink: 0;
 }
 </style>

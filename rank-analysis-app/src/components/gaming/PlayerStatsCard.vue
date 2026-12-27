@@ -174,6 +174,39 @@ const hasGames = computed(
   margin-bottom: var(--space-2);
 }
 
+@container player-card (max-width: 405px) {
+  .stats-card:not(.is-expanded),
+  .stats-compact {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-8);
+  }
+
+  .stats-card:not(.is-expanded) .stats-header {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    gap: var(--space-4);
+  }
+
+  .stats-compact {
+    flex: 1;
+    justify-content: space-around;
+  }
+
+  .compact-row {
+    margin: 0;
+    gap: var(--space-4);
+    white-space: nowrap;
+  }
+
+  .stats-card.is-expanded {
+    position: static;
+    width: auto;
+  }
+}
+
 .stats-full {
   display: flex;
   flex-direction: column;

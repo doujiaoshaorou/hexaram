@@ -33,7 +33,11 @@ vi.mock('naive-ui', async importOriginal => {
 
 import { invoke } from '@tauri-apps/api/core'
 import { opggRevision, bumpOpggRevision } from '@renderer/services/opgg'
+import { usePlayerNotesStore } from '@renderer/pinia/playerNotes'
+import { mayhemData } from '@renderer/services/mayhem'
+import { defaultOneGamePlayer } from '@renderer/types/domain/analysis'
 import PlayerCard from '../PlayerCard.vue'
+import ChampionIntelCard from '../ChampionIntelCard.vue'
 import type { SessionSummoner } from '@renderer/types/domain/gaming'
 
 const mockInvoke = vi.mocked(invoke)
@@ -73,6 +77,7 @@ beforeEach(() => {
     if (cmd === 'get_champion_meta') {
       return { championId: 86, tier: 1, winRate: 0.53, rank: 1, rankPrevPatch: 0 }
     }
+    if (cmd === 'get_champion_options') return [{ value: 86, label: '盖伦' }]
     if (cmd === 'get_aram_balance') return null
     return undefined
   })
@@ -144,5 +149,134 @@ describe('PlayerCard OP.GG 数据跟随 opggRevision（修复 A）', () => {
     expect(mockInvoke).not.toHaveBeenCalledWith('get_champion_meta', expect.anything())
 
     w.unmount()
+  })
+})
+
+describe('玩家卡身份行与标签行', () => {
+  function setMayhemTier(tier: number) {
+    mayhemData.value = {
+      champions: [{ id: 86, champion_id: 86, name: '盖伦', key: 'garen', tier, rank: 28 }],
+      augments: [],
+      patch: '16.24',
+      fetchedAt: Date.now() / 1000,
+      stale: false,
+      source: 'test'
+    }
+  }
+
+  it.each(['normal', 'compact'] as const)('%s 下多标签与长备注不进入身份行', async density => {
+    const player = summoner(86)
+    player.summoner.gameName = '一起看极光的超长召唤师名字'
+    player.summoner.tagLine = '12345'
+    player.preGroupMarkers = { name: '队伍3', type: 'error' }
+    player.meetGames = [defaultOneGamePlayer()]
+    player.userTag.tag = [
+      { tagName: '常用射手', tagDesc: '', good: true },
+      { tagName: '近期连败', tagDesc: '', good: false }
+    ]
+    const pinia = createPinia()
+    usePlayerNotesStore(pinia).notes[player.summoner.puuid] = {
+      note: '这里是很长的玩家备注',
+      label: 'careful',
+      gameName: player.summoner.gameName,
+      tagLine: player.summoner.tagLine,
+      updatedAt: 1
+    }
+    const tier = density === 'normal' ? 2 : 0
+    setMayhemTier(tier)
+    const w = mount(PlayerCard, {
+      global: { plugins: [pinia], stubs: { PlayerHistoryGrid: true, PlayerStatsCard: true } },
+      props: {
+        sessionSummoner: player,
+        typeCn: '海克斯大乱斗',
+        modeType: 'ARAM',
+        imgUrl: '',
+        tierCn: '',
+        queueId: 2400,
+        opggMode: 'mayhem',
+        density,
+        isSelf: true
+      }
+    })
+    try {
+      await flush()
+      const identity = w.get('.name-row')
+      expect(identity.get('.name-ellipsis').text()).toBe(player.summoner.gameName)
+      expect(identity.get('.tag-line').text()).toBe('#12345')
+      expect(identity.get('.opgg-chip-tier').text()).toBe(`T${tier}`)
+      expect(identity.get('.opgg-chip').text()).toBe(`T${tier}`)
+      expect(identity.find('.opgg-chip-rate').exists()).toBe(false)
+      expect(identity.text()).not.toContain('海克斯')
+      expect(identity.find('.copy-btn').exists()).toBe(true)
+      expect(identity.find('.note-trigger').exists()).toBe(true)
+      const tags = w.get('.info-wrapper > .profile-tags')
+      expect(tags.text()).toContain('队伍3')
+      expect(tags.text()).toContain('遇见过 ×1')
+      expect(tags.get('.tag-summary').text()).toBe('标签 3')
+      expect(w.text()).not.toContain('这里是很长的')
+      expect(w.text()).not.toContain('常用射手')
+      expect(identity.text()).not.toContain('遇见过')
+      await w.setProps({
+        sessionSummoner: { ...player, preGroupMarkers: { name: '', type: '' }, meetGames: [] }
+      })
+      expect(tags.get('.tag-summary').text()).toBe('标签 3')
+      expect(tags.text()).not.toContain('队伍3')
+      expect(tags.text()).not.toContain('近期连败')
+      expect(identity.get('.opgg-chip-tier').text()).toBe(`T${tier}`)
+    } finally {
+      w.unmount()
+      mayhemData.value = null
+    }
+  })
+
+  it('海克斯没有有效评级时不显示空徽章，切回排位后保留胜率', async () => {
+    setMayhemTier(-1)
+    const w = mount(PlayerCard, {
+      global: {
+        plugins: [createPinia()],
+        stubs: { PlayerHistoryGrid: true, PlayerStatsCard: true, PatchNoteBadge: true }
+      },
+      props: {
+        sessionSummoner: summoner(86),
+        typeCn: '海克斯大乱斗',
+        modeType: 'ARAM',
+        imgUrl: '',
+        tierCn: '',
+        queueId: 2400,
+        opggMode: 'mayhem'
+      }
+    })
+    try {
+      await flush()
+      expect(w.find('.opgg-chip').exists()).toBe(false)
+      await w.setProps({ opggMode: 'ranked', queueId: 420, modeType: 'ranked', typeCn: '排位赛' })
+      await flush()
+      expect(w.get('.opgg-chip-tier').text()).toBe('T1')
+      expect(w.get('.opgg-chip-rate').text()).toBe('53.0%')
+    } finally {
+      w.unmount()
+      mayhemData.value = null
+    }
+  })
+
+  it('匿名选人卡在海克斯模式仅显示 T 级，普通模式仍显示胜率', async () => {
+    setMayhemTier(2)
+    const card = mount(ChampionIntelCard, {
+      props: { championId: 86, mode: 'mayhem' },
+      global: { stubs: { PatchNoteBadge: true } }
+    })
+    try {
+      await flush()
+      expect(card.get('.intel-tier').text()).toBe('T2')
+      expect(card.find('.intel-winrate').exists()).toBe(false)
+      expect(card.text()).not.toContain('海克斯')
+      await card.setProps({ mode: 'ranked' })
+      await flush()
+      expect(card.get('.intel-tier').text()).toBe('T1')
+      expect(card.get('.intel-winrate').text()).toBe('53.0%')
+    } finally {
+      card.unmount()
+      mayhemData.value = null
+    }
   })
 })

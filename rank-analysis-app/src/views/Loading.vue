@@ -6,28 +6,24 @@ import LoadingComponent from '../components/LoadingComponent.vue'
 import { useGameState } from '../composables/useGameState'
 import { useLeagueLauncher } from '../composables/useLeagueLauncher'
 import { isWindows } from '../services/platform'
+import { isLivePhase } from '../services/gamePhase'
 
-const { reasonCode, reasonMessage, isConnected, summoner } = useGameState()
+const { reasonCode, reasonMessage, isConnected, summoner, currentPhase } = useGameState()
 
-/**
- * 兜底跳转：已连接却仍停在本页时，主动跳转战绩页。
- *
- * 正常跳转在 useGameState 的连接事件里做，但「未连接→已连接」与「跳转 /Loading」
- * 两个异步动作存在竞态：若跳转 /Loading 的导航尚未落定就收到已连接事件，事件里读到
- * 的 currentPath 仍不是 /Loading，判断失败便漏跳，导致明明连上却卡在本页且无新事件
- * 纠正（一键启动后尤其容易触发）。本页只在 /Loading 挂载，故由它**响应式**监听连接
- * 状态兜底——不依赖事件那一刻的 currentPath，天然避开竞态；`immediate` 覆盖「进入
- * 本页时已是连接态」的情形。
- */
+// 连接事件可能早于本页挂载。在这里统一决定首屏，避免覆盖选人或对局页。
 watch(
-  isConnected,
-  connected => {
-    if (connected && summoner.value) {
-      router.push({
-        path: '/MyRecords',
-        query: { name: `${summoner.value.gameName}#${summoner.value.tagLine}` }
-      })
+  [isConnected, () => !!summoner.value, currentPhase],
+  ([connected, , phase]) => {
+    const player = summoner.value
+    if (!connected || !player) return
+    if (isLivePhase(phase)) {
+      void router.push('/Gaming')
+      return
     }
+    void router.push({
+      path: '/MyRecords',
+      query: { name: `${player.gameName}#${player.tagLine}` }
+    })
   },
   { immediate: true }
 )
