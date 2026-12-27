@@ -12,24 +12,22 @@
           <span>{{ personal?.account.riotId || '登录英雄联盟后自动加载' }}</span>
         </div>
       </div>
-      <n-button :loading="syncing" @click="sync">{{
+      <HistorySyncStatus />
+      <n-button :disabled="!canSync || recovering" :loading="syncing" @click="sync">{{
         syncing ? '正在更新历史' : '更新战绩'
       }}</n-button>
     </header>
-    <p v-if="syncError" class="notice">{{ syncError }}</p>
-    <p v-if="personal" class="notice">
-      原始归档 {{ personal.games.length }} 条记录 · 当前筛选正常对局 {{ filtered.length }} 场 ·
-      {{
-        personal.recovery
-          ? '已合并本机日志找回的历史对局'
-          : personal.sync.warning || '可在我的战绩中补齐本机历史'
-      }}。统计覆盖已取得的明细。
-    </p>
-    <ClientTotals />
-    <HistoryAudit />
-    <div class="filters">
-      <n-select v-model:value="queue" :options="hexModes" /><n-select
+    <div class="filters main-filters">
+      <SeasonPicker />
+      <n-select
+        v-model:value="queue"
+        size="small"
+        aria-label="对局模式"
+        :options="hexModes"
+      /><n-select
         v-model:value="days"
+        size="small"
+        aria-label="日期范围"
         :options="[
           { label: '全部日期', value: 0 },
           { label: '最近 30 天', value: 30 },
@@ -38,6 +36,8 @@
         ]"
       /><n-select
         v-model:value="recent"
+        size="small"
+        aria-label="最近场数"
         :options="[
           { label: '累计表现', value: 0 },
           { label: '最近 20 场', value: 20 },
@@ -45,6 +45,13 @@
           { label: '最近 100 场', value: 100 }
         ]"
       />
+    </div>
+    <ClientTotals v-if="!days && !recent" :queue="queue" />
+    <div v-if="personal" class="archive-info">
+      <p class="notice">
+        {{ seasonLabel }} · 已筛选 {{ filtered.length }} 场正常对局，以下统计基于归档明细
+      </p>
+      <HistoryAudit v-if="!days && !recent" :queue="queue" />
     </div>
     <div class="stat-grid">
       <article>
@@ -94,14 +101,7 @@
             { label: '至少 5 场', value: 5 },
             { label: '至少 10 场', value: 10 }
           ]"
-        /><n-select
-          v-model:value="sort"
-          :options="[
-            { label: '按场数', value: 'games' },
-            { label: '按胜率', value: 'winRate' },
-            { label: '按胜率差', value: 'delta' }
-          ]"
-        />
+        /><n-select v-model:value="sort" :options="sortOptions" />
       </div>
       <div v-if="tab === 'heroes'" class="table-wrap">
         <table>
@@ -116,20 +116,59 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="h in heroRows" :key="h.id">
-              <td><img :src="assetPrefix + '/champion/' + h.id" />{{ getChampionName(h.id) }}</td>
-              <td>{{ h.games }}</td>
-              <td>{{ h.wins }} / {{ h.losses }}</td>
-              <td :class="rateClass(h.winRate)">{{ percent(h.winRate) }}</td>
-              <td>{{ h.kda.toFixed(2) }}</td>
-              <td><n-button size="small" @click="showHero(h.id)">查看对局</n-button></td>
+            <tr v-if="!heroRows.length">
+              <td colspan="6" class="empty">当前条件下暂无英雄记录，可切换赛季或调整筛选。</td>
             </tr>
+            <template v-for="h in heroRows" :key="h.id">
+              <tr>
+                <td><img :src="assetPrefix + '/champion/' + h.id" />{{ getChampionName(h.id) }}</td>
+                <td>{{ h.games }}</td>
+                <td>{{ h.wins }} / {{ h.losses }}</td>
+                <td :class="rateClass(h.winRate)">{{ percent(h.winRate) }}</td>
+                <td>{{ h.kda.toFixed(2) }}</td>
+                <td>
+                  <div class="hero-actions">
+                    <n-button size="small" @click="showHero(h.id)">查看对局</n-button>
+                    <n-button
+                      size="small"
+                      quaternary
+                      class="compare-seasons"
+                      :aria-expanded="comparedHero === h.id"
+                      @click="comparedHero = comparedHero === h.id ? 0 : h.id"
+                      >{{ comparedHero === h.id ? '收起对比' : '赛季对比' }}</n-button
+                    >
+                  </div>
+                </td>
+              </tr>
+              <template v-if="comparedHero === h.id">
+                <tr class="comparison-caption">
+                  <td colspan="6">
+                    {{ getChampionName(h.id) }} ·
+                    {{ hexModes.find(m => m.value === queue)?.label }} ·
+                    各赛季完整归档，排除重开局，不限日期和最近场数
+                  </td>
+                </tr>
+                <tr
+                  v-for="row in comparison"
+                  :key="row.id"
+                  class="comparison-row"
+                  :class="{ 'is-selected': row.id === selectedSeasonId }"
+                >
+                  <td>{{ row.label }}</td>
+                  <td>{{ row.games }}</td>
+                  <td>{{ row.wins }} / {{ row.losses }}</td>
+                  <td>{{ percent(row.winRate) }}</td>
+                  <td>{{ row.games ? row.kda.toFixed(2) : '—' }}</td>
+                  <td>{{ !row.games ? '暂无对局' : row.games < 10 ? '低样本' : '' }}</td>
+                </tr>
+              </template>
+            </template>
           </tbody>
         </table>
       </div>
       <template v-else>
         <p class="notice">
-          胜率差按相同英雄的整体胜率加权比较，表示历史相关性。每场同一强化只计一次，多枚强化分别计入。少于
+          胜率差按当前筛选范围内同英雄的胜率加权比较，表示历史相关性。每场同一强化只计一次，多枚强化分别计入。少于
           10 场标记低样本。
         </p>
         <div class="augment-grid">
@@ -150,7 +189,7 @@
                 >{{ difference(a.delta) }} 个百分点</span
               >
             </div>
-            <small>相对同英雄整体胜率</small>
+            <small>相对当前筛选范围内同英雄胜率</small>
             <div class="used-heroes">
               <button
                 v-for="h in expanded.includes(a.id) ? a.heroes : a.heroes.slice(0, 6)"
@@ -220,11 +259,20 @@
   </main>
 </template>
 <script setup lang="ts">
+import SeasonPicker from '@renderer/components/record/SeasonPicker.vue'
+import {
+  seasonGames,
+  seasonBreakdown,
+  seasonLabel,
+  selectedSeasonId,
+  seasonChoice
+} from '@renderer/services/personalSeason'
 import ClientTotals from '../components/record/ClientTotals.vue'
 import HistoryAudit from '../components/record/HistoryAudit.vue'
 import { computed, ref, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
+import HistorySyncStatus from '@renderer/components/record/HistorySyncStatus.vue'
 import RelationshipPanel from '@renderer/components/record/RelationshipPanel.vue'
 import { defaultFriendAndDispute, type UserTag } from '@renderer/types/domain/analysis'
 import { useTheme } from '@renderer/composables/useTheme'
@@ -232,6 +280,7 @@ import { useTheme } from '@renderer/composables/useTheme'
 import { NButton, NSelect, NInput, NPagination, NModal } from 'naive-ui'
 import {
   usePersonalHistory,
+  personalQueue,
   selectHexGames,
   summary,
   championStats,
@@ -245,15 +294,22 @@ import { getMayhem, type MayhemData } from '@renderer/services/mayhem'
 import RecordCard from '@renderer/components/record/RecordCard.vue'
 import MatchDetailModal from '@renderer/components/record/MatchDetailModal.vue'
 import type { Game } from '@renderer/types/domain/match'
-const { personal, syncing, syncError, sync } = usePersonalHistory()
+const { personal, syncing, recovering, canSync, sync } = usePersonalHistory()
 const relations = ref(defaultFriendAndDispute()),
   { isDark } = useTheme()
 let relationshipRequest = 0
 const route = useRoute(),
   router = useRouter(),
   performance = computed(() => route.path === '/Performance')
-const queue = ref(Number(route.query.queue ?? 2400)),
-  days = ref(Number(route.query.days ?? 0)),
+const queue = computed({
+  get: () => personalQueue.value,
+  set: (value: number) => {
+    personalQueue.value = value
+  }
+})
+if (route.query.queue != null && hexModes.some(m => m.value === Number(route.query.queue)))
+  personalQueue.value = Number(route.query.queue)
+const days = ref(Number(route.query.days ?? 0)),
   recent = ref(Number(route.query.recent ?? 0)),
   champion = ref(Number(route.query.champion ?? 0)),
   minimum = ref(1),
@@ -263,16 +319,36 @@ const queue = ref(Number(route.query.queue ?? 2400)),
   page = ref(1),
   augment = ref(Number(route.query.augment ?? 0))
 const expanded = ref<number[]>([])
+const comparedHero = ref(0)
+const comparison = computed(() =>
+  comparedHero.value ? seasonBreakdown(queue.value, comparedHero.value) : []
+)
+const sortOptions = computed(() => {
+  const items = [
+    { label: '按场数', value: 'games' },
+    { label: '按胜率', value: 'winRate' }
+  ]
+  if (tab.value === 'augments') items.push({ label: '按胜率差', value: 'delta' })
+  return items
+})
+watch(tab, value => {
+  if (value === 'heroes' && sort.value === 'delta') sort.value = 'games'
+})
 const namesLoaded = ref(false),
   mayhem = ref<MayhemData | null>(null)
 watch(
-  () => [personal.value?.account.puuid, queue.value] as const,
-  async ([puuid, mode]) => {
+  () => [personal.value?.account.puuid, queue.value, selectedSeasonId.value] as const,
+  async ([puuid, mode, season]) => {
     const seq = ++relationshipRequest
     relations.value = defaultFriendAndDispute()
-    if (!puuid) return
+    if (!puuid || performance.value) return
     try {
-      const tag = await invoke<UserTag>('get_user_tag_by_puuid', { puuid, mode, championId: null })
+      const tag = await invoke<UserTag>('get_user_tag_by_puuid', {
+        puuid,
+        mode,
+        championId: null,
+        season
+      })
       if (seq === relationshipRequest) relations.value = tag.recentData.friendAndDispute
     } catch {
       /* Offline records are still available. */
@@ -282,7 +358,7 @@ watch(
 )
 const filtered = computed(() =>
   selectHexGames(
-    personal.value?.games || [],
+    seasonGames.value,
     queue.value,
     0,
     days.value ? Date.now() - days.value * 86400000 : 0,
@@ -350,6 +426,12 @@ const recordGames = computed(() =>
 )
 const pageGames = computed(() => recordGames.value.slice((page.value - 1) * 20, page.value * 20))
 watch([queue, days, recent, champion, augment], () => (page.value = 1))
+watch([selectedSeasonId, queue, days, recent, () => personal.value?.account.puuid], () => {
+  page.value = 1
+  expanded.value = []
+  comparedHero.value = 0
+  if (champion.value && !heroes.value.some(h => h.id === champion.value)) champion.value = 0
+})
 const percent = (n: number | null) => (n === null ? '—' : (n * 100).toFixed(2) + '%')
 const difference = (n: number | null) =>
   n === null ? '—' : (n >= 0 ? '+' : '') + (n * 100).toFixed(2)
@@ -370,6 +452,7 @@ function showHero(id: number) {
       champion: champion.value,
       augment: augment.value,
       queue: queue.value,
+      season: String(seasonChoice.value),
       days: days.value,
       recent: recent.value
     }
@@ -383,6 +466,7 @@ function showAugment(id: number) {
       champion: champion.value,
       augment: augment.value,
       queue: queue.value,
+      season: String(seasonChoice.value),
       days: days.value,
       recent: recent.value
     }
@@ -414,6 +498,7 @@ onMounted(async () => {
   padding-top: 15px;
 }
 .personal-page {
+  container: performance / inline-size;
   padding: 24px;
   max-width: 1600px;
   margin: auto;
@@ -421,8 +506,30 @@ onMounted(async () => {
 .personal-header {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+.personal-header .sync-status {
+  margin: 0 0 0 auto;
+  max-width: 52%;
+  text-align: right;
+}
+.personal-header :deep(.status-line) {
+  justify-content: flex-end;
+}
+.archive-info,
+.archive-info :deep(.audit-entry) {
+  display: flex;
+  gap: 6px 14px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.archive-info {
   justify-content: space-between;
-  margin-bottom: 16px;
+  margin: 12px 0;
+}
+.archive-info :deep(p) {
+  margin: 0;
 }
 .identity {
   display: flex;
@@ -446,12 +553,15 @@ h1 {
 .filters {
   display: flex;
   gap: 10px;
-  margin: 18px 0;
+  margin: 14px 0;
   flex-wrap: wrap;
 }
 .filters > .n-select,
 .filters > .n-input {
   width: 170px;
+}
+.main-filters {
+  align-items: center;
 }
 .stat-grid {
   display: grid;
@@ -466,18 +576,47 @@ h1 {
   border-radius: 10px;
   padding: 20px;
 }
+.stat-grid article {
+  padding: 14px 18px;
+}
 .stat-grid strong {
   display: block;
-  font-size: 32px;
-  color: #87dcb8;
-  margin: 8px 0;
+  font-size: 28px;
+  color: color-mix(in srgb, var(--semantic-win) 60%, var(--text-primary));
+  margin: 4px 0;
 }
 .stat-grid small,
 .stat-grid span {
   color: var(--text-secondary);
 }
+.table-wrap {
+  overflow-x: auto;
+}
+.hero-actions {
+  display: flex;
+  gap: 8px;
+}
+.comparison-row td,
+.comparison-caption td {
+  padding-block: 9px;
+  background: var(--surface-sunken);
+  font-variant-numeric: tabular-nums;
+}
+.comparison-caption td,
+.comparison-row td:last-child {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.comparison-row.is-selected td {
+  background: color-mix(in srgb, var(--primary-color, #78dfbf) 9%, transparent);
+}
+.comparison-row td:first-child {
+  padding-left: 32px;
+  font-weight: 600;
+}
 table {
   width: 100%;
+  min-width: 650px;
   border-collapse: collapse;
   text-align: left;
 }

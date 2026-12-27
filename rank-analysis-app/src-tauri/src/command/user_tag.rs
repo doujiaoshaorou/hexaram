@@ -31,7 +31,7 @@
 //!
 //! ```rust,ignore
 //! // 获取用户标签
-//! let user_tag = get_user_tag_by_puuid(&puuid, 420, None).await?; // 420 = 单双排，当前英雄未知传 None
+//! let user_tag = get_user_tag_by_puuid(&puuid, 420, None, None).await?; // 420 = 单双排，当前英雄未知传 None
 //!
 //! // 访问数据
 //! println!("KDA: {}", user_tag.recent_data.kda);
@@ -237,10 +237,14 @@ pub struct UserTag {
 /// - `Ok(UserTag)`: 用户标签数据
 /// - `Err(String)`: 查询失败时的错误信息
 #[tauri::command]
-pub async fn get_user_tag_by_name(name: &str, mode: i32) -> Result<UserTag, String> {
+pub async fn get_user_tag_by_name(
+    name: &str,
+    mode: i32,
+    season: Option<i32>,
+) -> Result<UserTag, String> {
     let summoner = Summoner::get_summoner_by_name(name).await?;
     // 按名称查询没有选人上下文，当前英雄未知，传 None
-    get_user_tag_by_puuid(&summoner.puuid, mode, None).await
+    get_user_tag_by_puuid(&summoner.puuid, mode, None, season).await
 }
 
 /// 根据 PUUID 获取用户标签（核心函数）。
@@ -269,10 +273,11 @@ pub async fn get_user_tag_by_puuid(
     puuid: &str,
     mode: i32,
     champion_id: Option<i32>,
+    season: Option<i32>,
 ) -> Result<UserTag, String> {
-    let key = user_tag_cache_key(puuid, mode, champion_id);
+    let key = user_tag_cache_key(puuid, mode, champion_id, season);
     USER_TAG_CACHE
-        .try_get_with(key, compute_user_tag(puuid, mode, champion_id))
+        .try_get_with(key, compute_user_tag(puuid, mode, champion_id, season))
         .await
         .map_err(|e| e.to_string())
 }
@@ -291,11 +296,31 @@ static USER_TAG_CACHE: LazyLock<Cache<String, UserTag>> = LazyLock::new(|| {
         .build()
 });
 
-/// 标签缓存 key：puuid + 模式 + 当前英雄。
+/// 标签缓存按照玩家、模式、当前英雄和赛季分开。
 ///
 /// 模式决定近期数据的统计口径；英雄参与 `CurrentChampion` 条件，换英雄必须重算。
-fn user_tag_cache_key(puuid: &str, mode: i32, champion_id: Option<i32>) -> String {
-    format!("{}|{}|{}", puuid, mode, champion_id.unwrap_or(0))
+fn user_tag_cache_key(
+    puuid: &str,
+    mode: i32,
+    champion_id: Option<i32>,
+    season: Option<i32>,
+) -> String {
+    format!(
+        "{}|{}|{}|{}",
+        puuid,
+        mode,
+        champion_id.unwrap_or(0),
+        season.unwrap_or(0)
+    )
+}
+
+#[test]
+fn tag_cache_separates_seasons_and_all_time() {
+    let key = |season| user_tag_cache_key("test", 2400, None, season);
+    assert_ne!(key(Some(15)), key(Some(16)));
+    assert_ne!(key(Some(16)), key(None));
+    assert_ne!(key(Some(-1)), key(None));
+    assert_eq!(key(Some(0)), key(None));
 }
 
 /// 清空用户标签缓存（换局、标签配置变更时调用）。
@@ -308,17 +333,27 @@ async fn compute_user_tag(
     puuid: &str,
     mode: i32,
     champion_id: Option<i32>,
+    season: Option<i32>,
 ) -> Result<UserTag, String> {
     log::info!("get_user_tag_by_puuid: {}, mode: {}", puuid, mode);
-    let mut match_history = if matches!(mode,0|2400|2410|2450) { crate::command::hexaram::recent_hex(puuid,200,mode).await? } else { MatchHistory::get_match_history_by_puuid(puuid, 0, 19).await? };
-    if mode == 0 {
-        // Each mode gets its own window from the available archive/server records.
-        match_history.games.games.clear();
-        for queue in [2400,2410,2450] {
-            match_history.games.games.extend(crate::command::hexaram::recent_hex(puuid,200,queue).await?.games.games);
+    use crate::command::hexaram::recent_hex_in_season;
+    let mut match_history = if mode == 0 {
+        // Each mode gets a separate evaluation window in the selected season.
+        let mut combined = recent_hex_in_season(puuid, 200, 2400, season).await?;
+        for queue in [2410, 2450] {
+            let other = recent_hex_in_season(puuid, 200, queue, season).await?;
+            combined.games.games.extend(other.games.games);
         }
-        match_history.games.games.sort_by(|a,b| b.game_creation_date.cmp(&a.game_creation_date));
-    }
+        combined
+            .games
+            .games
+            .sort_by(|a, b| b.game_creation_date.cmp(&a.game_creation_date));
+        combined
+    } else if matches!(mode, 2400 | 2410 | 2450) {
+        recent_hex_in_season(puuid, 200, mode, season).await?
+    } else {
+        MatchHistory::get_match_history_by_puuid(puuid, 0, 19).await?
+    };
     match_history.enrich_game_detail().await?;
     match_history.calculate()?; // damageShare 依赖预计算的伤害占比
 

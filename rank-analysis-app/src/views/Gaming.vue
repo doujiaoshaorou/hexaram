@@ -173,6 +173,7 @@
           v-if="opggMode === 'mayhem'"
           :champion-id="myPlayer?.championId || 0"
         />
+        <MayhemItemRecommendations v-if="opggMode === 'mayhem'" :champion-id="myPlayer?.championId || 0" />
         <BpDecisionBar
           v-if="opggMode !== 'mayhem'"
           :decision="bp.decision.value"
@@ -225,6 +226,7 @@
 <script lang="ts" setup>
 import HexChampionPool from '@renderer/components/gaming/HexChampionPool.vue'
 import MayhemRecommendations from '@renderer/components/gaming/MayhemRecommendations.vue'
+import MayhemItemRecommendations from '@renderer/components/gaming/MayhemItemRecommendations.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { getConfigByIpc, putConfigByIpc } from '@renderer/services/ipc'

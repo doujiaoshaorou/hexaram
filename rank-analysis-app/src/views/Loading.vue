@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import router from '../router'
 import LoadingComponent from '../components/LoadingComponent.vue'
 import { useGameState } from '../composables/useGameState'
-import { launchLeagueByIpc } from '../services/ipc'
+import { useLeagueLauncher } from '../composables/useLeagueLauncher'
 import { isWindows } from '../services/platform'
 
 const { reasonCode, reasonMessage, isConnected, summoner } = useGameState()
@@ -50,8 +50,7 @@ const mainText = computed(() => {
   return canRelaunchAsAdmin.value ? '需要管理员权限' : '无法读取客户端信息'
 })
 
-const launching = ref(false)
-const launchError = ref<string | null>(null)
+const { launching, launchError, launchLeague } = useLeagueLauncher()
 
 /** 副提示：权限不足给权限说明；启动失败给失败原因；否则用默认文案。 */
 const hint = computed(() => {
@@ -84,20 +83,6 @@ async function relaunchAsAdmin() {
  * 若 30s 内仍未连上（如用户关掉了登录窗），恢复按钮允许重试（连接成功会跳走，
  * 本组件卸载后该超时自然失效）。
  */
-async function launchLeague() {
-  if (launching.value) return
-  launching.value = true
-  launchError.value = null
-  try {
-    await launchLeagueByIpc()
-    setTimeout(() => {
-      launching.value = false
-    }, 30000)
-  } catch (e) {
-    launchError.value = typeof e === 'string' ? e : '启动失败，请重试或手动打开游戏'
-    launching.value = false
-  }
-}
 </script>
 
 <template>

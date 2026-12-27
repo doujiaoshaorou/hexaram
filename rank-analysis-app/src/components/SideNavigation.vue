@@ -73,17 +73,25 @@
             type="button"
             class="status-icon-btn"
             :class="{ 'status-icon-btn--on': isConnected }"
-            :disabled="!isConnected"
-            @click="toMe"
+            :aria-label="connectionLabel"
+            :aria-busy="!isConnected && launching"
+            :disabled="!isConnected && (!canLaunchGame || launching)"
+            @click="handleConnectionClick"
           >
             <n-icon :size="15"><LinkOutline /></n-icon>
             <span
               class="status-dot"
-              :class="isConnected ? 'status-dot--green' : 'status-dot--off'"
+              :class="
+                isConnected
+                  ? 'status-dot--green'
+                  : launching
+                    ? 'status-dot--starting'
+                    : 'status-dot--off'
+              "
             />
           </button>
         </template>
-        {{ isConnected ? `已连接：${mySummoner.gameName}` : '未连接客户端' }}
+        {{ launchError || connectionLabel }}
       </n-tooltip>
       <n-tooltip placement="right" :delay="200">
         <template #trigger>
@@ -117,9 +125,13 @@ import { computed, ref, watch } from 'vue'
 import { Summoner } from './record/type'
 import { useGameState } from '@renderer/composables/useGameState'
 import { useCloudSyncStore } from '@renderer/pinia/cloudSync'
+import { useLeagueLauncher } from '@renderer/composables/useLeagueLauncher'
+import { isWindows } from '@renderer/services/platform'
 
 const { summoner: gameStateSummoner, currentPhase } = useGameState()
 const cloudStore = useCloudSyncStore()
+const { launching, launchError, launchLeague, connected: clearLaunchState } = useLeagueLauncher()
+const canLaunchGame = computed(() => isWindows())
 
 /** 云端配置待裁决时为真：驱动「设置」导航项上的呼吸角标，裁决完立即消失 */
 const hasPendingCloudConfig = computed(() => cloudStore.pendingCloudConfig !== null)
@@ -140,7 +152,10 @@ watch(
 )
 
 function handleMenuClick(key: string) {
-  if(key === 'Record') { router.push('/Record'); return }
+  if (key === 'Record') {
+    router.push('/Record')
+    return
+  }
   // 跳转到对应路由；未连接时（如从 Loading 页进设置）没有召唤师信息，不带 name
   // 参数，避免生成 "undefined#undefined" 的脏 query
   router.push({
@@ -152,6 +167,18 @@ function handleMenuClick(key: string) {
 }
 
 const isConnected = computed(() => !!(mySummoner.value?.gameName && mySummoner.value?.tagLine))
+const connectionLabel = computed(() => {
+  if (isConnected.value) return `已连接：${mySummoner.value.gameName}，点击查看我的战绩`
+  if (launching.value) return '正在启动客户端…'
+  return canLaunchGame.value ? '启动客户端' : '未连接客户端'
+})
+watch(
+  isConnected,
+  value => {
+    if (value) clearLaunchState()
+  },
+  { immediate: true }
+)
 
 /** 游戏中：由 phase 状态判断（后端已推送），与路由无关 */
 const VALID_GAME_PHASES = ['ChampSelect', 'InProgress', 'PreEndOfGame', 'EndOfGame']
@@ -165,6 +192,11 @@ const toMe = () => {
   router.push({
     path: '/MyRecords'
   })
+}
+
+const handleConnectionClick = () => {
+  if (isConnected.value) toMe()
+  else if (canLaunchGame.value) void launchLeague()
 }
 
 const goGaming = () => {
@@ -345,5 +377,10 @@ const goGaming = () => {
 .status-dot--off {
   background: var(--text-tertiary);
   opacity: 0.5;
+}
+
+.status-dot--starting {
+  background: var(--accent-sky);
+  animation: dot-pulse 2s ease-in-out infinite;
 }
 </style>

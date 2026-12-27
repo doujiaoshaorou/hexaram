@@ -99,7 +99,7 @@ export function queueIdToOpggMode(queueId: number): OpggMode {
  */
 export async function ensureOpggData(mode: OpggMode): Promise<OpggStatus | null> {
   try {
-    if (mode === 'mayhem') return mayhemStatus()
+    if (mode === 'mayhem') return await mayhemStatus()
     const result = await invoke('update_opgg_data', { mode })
     return result as OpggStatus
   } catch (error) {
@@ -165,7 +165,7 @@ export async function getLaneCounters(
  */
 export async function listChampionMetas(mode: OpggMode): Promise<ChampionMeta[]> {
   try {
-    if (mode === 'mayhem') return mayhemMetas()
+    if (mode === 'mayhem') return await mayhemMetas()
     return await invoke<ChampionMeta[]>('list_champion_metas', { mode })
   } catch (error) {
     console.warn(`[opgg] listChampionMetas failed for mode ${mode}:`, error)
@@ -180,7 +180,7 @@ export async function listChampionMetas(mode: OpggMode): Promise<ChampionMeta[]>
  */
 export async function getOpggStatus(mode: OpggMode): Promise<OpggStatus | null> {
   try {
-    if (mode === 'mayhem') return mayhemStatus()
+    if (mode === 'mayhem') return await mayhemStatus()
     const result = await invoke('get_opgg_status', { mode })
     return result as OpggStatus
   } catch (error) {

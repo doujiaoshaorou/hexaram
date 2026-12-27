@@ -79,6 +79,9 @@
       </div>
     </n-card>
 
+    <slot name="season" />
+    <n-text v-if="lookupError" type="warning" role="status">{{ lookupError }}</n-text>
+
     <!-- 跨区提示：段位/关系/近期数据不跨区，仅战绩可用 -->
     <n-card
       v-if="isCrossRegion"
@@ -93,11 +96,11 @@
 
     <!-- Friends & Rivals：双空时收成一行，不让两块空态占据侧栏黄金位置 -->
     <span
-      v-if="!isCrossRegion && recentLoading"
+      v-if="showRecent && recentLoading"
       class="sk user-record-relationship-sk"
       aria-hidden="true"
     />
-    <n-flex v-else-if="!isCrossRegion && hasRelations" :wrap="false" align="stretch" :size="12">
+    <n-flex v-else-if="showRecent && hasRelations" :wrap="false" align="stretch" :size="12">
       <RelationshipPanel
         variant="friend"
         :summoners="recentData.friendAndDispute.friendsSummoner"
@@ -109,7 +112,7 @@
         :is-dark="isDark"
       />
     </n-flex>
-    <div v-else-if="!isCrossRegion" class="relationship-empty-row">
+    <div v-else-if="showRecent" class="relationship-empty-row">
       <span class="relationship-empty-label">
         <span class="relationship-empty-dot relationship-empty-dot-win"></span>好友
         <span class="relationship-empty-sep">/</span>
@@ -136,7 +139,7 @@
 
     <!-- Recent Stats -->
     <RecentStatsTable
-      v-if="!isCrossRegion"
+      v-if="showRecent"
       :recent-data="recentData"
       :mode="mode"
       :is-dark="isDark"
@@ -150,7 +153,7 @@
 import { personal, personalQueue } from '@renderer/services/hexaram'
 import { assetPrefix } from '@renderer/services/http'
 import { CopyOutline } from '@vicons/ionicons5'
-import { onMounted, ref, computed, watch } from 'vue'
+import { onMounted, ref, computed, watch, inject } from 'vue'
 import {
   NCard,
   NFlex,
@@ -181,7 +184,6 @@ import {
 } from '@renderer/types/domain/analysis'
 import { modeOptions, initModeOptions } from '@renderer/composables/useGameModes'
 import { invoke } from '@tauri-apps/api/core'
-import { getConfigByIpc, putConfigByIpc } from '@renderer/services/ipc'
 import RelationshipPanel from './RelationshipPanel.vue'
 import RankCard from './RankCard.vue'
 import RecentStatsTable from './RecentStatsTable.vue'
@@ -223,6 +225,7 @@ const profileLoading = ref(true)
 const recentLoading = ref(true)
 /** 加载序号：快速切换玩家时丢弃上一个人迟到的响应，避免串数据或提前结束骨架 */
 let loadSeq = 0
+const lookupError = ref('')
 
 /** 好友/宿敌任一有数据才铺开双栏，双空时用单行占位（见模板注释） */
 const hasRelations = computed(
@@ -231,39 +234,74 @@ const hasRelations = computed(
     (recentData.value.friendAndDispute?.disputeSummoner?.length ?? 0) > 0
 )
 
+const { summoner: myGameStateSummoner, isConnected: connected } = useGameState()
 const route = useRoute()
 const isMine = computed(() => route.path === '/MyRecords')
-const targetName = computed(() => isMine.value ? (personal.value?.account.riotId || (myGameStateSummoner.value ? myGameStateSummoner.value.gameName + '#' + myGameStateSummoner.value.tagLine : '')) : String(route.query.name || ''))
+const recordSeason = inject('recordSeason', ref(0))
+const queryQueue = inject('queryQueue', ref(0))
+const activeQueue = computed(() => (isMine.value ? personalQueue.value : queryQueue.value))
+const archiveOnly = computed(() => isMine.value && !connected?.value && !!personal.value)
+const showRecent = computed(() => !isCrossRegion.value && !archiveOnly.value)
+const targetName = computed(() =>
+  isMine.value
+    ? personal.value?.account.riotId ||
+      (myGameStateSummoner.value
+        ? myGameStateSummoner.value.gameName + '#' + myGameStateSummoner.value.tagLine
+        : '')
+    : String(route.query.name || '')
+)
 /** 跨区查询目标大区 platformId（空 = 当前区，走本地 LCU） */
-const region = computed(() => isMine.value ? '' : (route.query.region as string) ?? '')
+const region = computed(() => (isMine.value ? '' : ((route.query.region as string) ?? '')))
 const isCrossRegion = computed(() => !!region.value)
 let name = ''
 
 const loadSummonerData = async (summonerName: string) => {
-  if (!summonerName) return
-
   name = summonerName
   const seq = ++loadSeq
-  const isStale = () => seq !== loadSeq
+  tagRequest++
+  const targetRegion = region.value
+  const isStale = () =>
+    seq !== loadSeq || region.value !== targetRegion || targetName.value !== summonerName
+  // Never show the previous player's tags, notes, or recent results on a failed lookup.
+  const [gameName, tagLine] = summonerName.split('#')
+  summoner.value = { ...defaultSummoner(), gameName: gameName || '', tagLine: tagLine || '' }
+  platformIdCn.value = targetRegion || '未知'
+  recentData.value = defaultRecentData()
+  tags.value = []
+  lookupError.value = ''
+  if (!summonerName) {
+    profileLoading.value = false
+    recentLoading.value = false
+    return
+  }
+
+  if (archiveOnly.value && personal.value) {
+    const account = personal.value.account
+    summoner.value = {
+      ...summoner.value,
+      puuid: account.puuid,
+      profileIconId: account.profileIconId,
+      summonerLevel: account.summonerLevel,
+      platformIdCn: account.region
+    }
+    platformIdCn.value = account.region
+    profileLoading.value = false
+    recentLoading.value = false
+    return
+  }
 
   // 跨区：段位/胜率/标签不支持跨区，只展示玩家名与大区，其余置默认。
   // 对局战绩由右侧 MatchHistory 走 SGP，不在此处加载。
   if (region.value) {
-    const [g, t] = summonerName.split('#')
-    summoner.value = { ...defaultSummoner(), gameName: g ?? summonerName, tagLine: t ?? '' }
-    rank.value = defaultRank()
-    solo5v5RecentWinRate.value = defaultRecentWinRate()
-    flexRecentWinRate.value = defaultRecentWinRate()
-    recentData.value = defaultRecentData()
-    tags.value = []
     // 跨区的段位/近期区块整体隐藏，身份卡数据已就位，无需骨架
     profileLoading.value = false
     recentLoading.value = false
     try {
       const regions = await invoke<{ label: string; value: string }[]>('get_sgp_regions')
-      platformIdCn.value = regions.find(r => r.value === region.value)?.label ?? region.value
+      if (!isStale())
+        platformIdCn.value = regions.find(r => r.value === targetRegion)?.label ?? targetRegion
     } catch {
-      platformIdCn.value = region.value
+      // Keep the raw region code until the next successful lookup.
     }
     return
   }
@@ -271,39 +309,30 @@ const loadSummonerData = async (summonerName: string) => {
   profileLoading.value = true
   recentLoading.value = true
   try {
-    // 需要 summoner 作为其余请求的依据，单独先取；其余调用互相独立，并行
+    // 先确认玩家身份，过期查询不再发起后续请求。
     const summonerValue = await invoke<Summoner>('get_summoner_by_name', { name })
     if (isStale()) return
 
-    const [rankValue, modeValue, platformValue, solo, flex] = await Promise.all([
-      Promise.resolve(defaultRank()),
-      // 历史上 reader 用 `selectMode`、writer 用 `settings.user.selectMode`，
-      // 导致用户切换的模式从来没被持久化读到。统一为 writer 用的 key。
-      getConfigByIpc<number>('settings.user.selectMode').then(v =>
-        [0, 2400, 2410, 2450].includes(Number(v)) ? Number(v) : 0
-      ),
-      invoke<string>('get_platform_name_by_name', { name }),
-      Promise.resolve(defaultRecentWinRate()),
-      Promise.resolve(defaultRecentWinRate())
-    ])
+    const platformValue = await invoke<string>('get_platform_name_by_name', { name })
     if (isStale()) return
 
+    if (!summonerValue?.puuid) throw new Error('召唤师信息暂不可用')
     summoner.value = summonerValue
-    rank.value = rankValue
-    mode.value = modeOptions.value.find(option => option.key === modeValue)?.label || '全部'
+    mode.value =
+      modeOptions.value.find(option => option.key === activeQueue.value)?.label || '全部海克斯'
     platformIdCn.value = platformValue
-    solo5v5RecentWinRate.value = solo
-    flexRecentWinRate.value = flex
     profileLoading.value = false
 
-    await getTags(name, isMine.value ? personalQueue.value : modeValue)
-    if (isMine.value) mode.value = modeOptions.value.find(o => o.key === personalQueue.value)?.label || '全部海克斯'
-  } catch (error) {
-    console.error('[UserRecord] loadSummonerData failed', error)
+    await getTags(name, activeQueue.value)
+  } catch {
+    if (!isStale())
+      lookupError.value = summoner.value.puuid
+        ? '近期表现暂不可用，请稍后重试'
+        : '暂时无法获取玩家资料，请检查客户端连接'
   } finally {
     if (!isStale()) {
       profileLoading.value = false
-      recentLoading.value = false
+      if (!summoner.value.puuid) recentLoading.value = false
     }
   }
 }
@@ -311,42 +340,61 @@ const loadSummonerData = async (summonerName: string) => {
 onMounted(async () => {
   await initModeOptions()
   const nameFromQuery = targetName.value
-  if (nameFromQuery) {
-    await loadSummonerData(nameFromQuery)
-  }
+  if (nameFromQuery || !connected?.value) await loadSummonerData(nameFromQuery)
 })
 
+watch([targetName, region, archiveOnly], ([newName]) => {
+  void loadSummonerData(newName)
+})
+
+const mode = ref('全部海克斯')
 watch(
-  () => targetName.value,
-  newName => {
-    if (newName && typeof newName === 'string') {
-      loadSummonerData(newName)
-    }
+  [activeQueue, recordSeason, () => (isMine.value ? personal.value?.games : null)],
+  ([value, season], [, previousSeason]) => {
+    if (!name || !showRecent.value || !summoner.value.puuid || profileLoading.value) return
+    mode.value = modeOptions.value.find(o => o.key === value)?.label || '全部海克斯'
+    if (season !== previousSeason) tags.value = []
+    void getTags(name, value)
   }
 )
 
-watch(personalQueue, value => { if (isMine.value && name) { mode.value = modeOptions.value.find(o => o.key === value)?.label || '全部海克斯'; void getTags(name, value) } })
-
-const mode = ref('全部')
-const updateModel = (value: string | number, option: any) => {
-  const selectMode = value as number
+const updateModel = (value: string | number) => {
+  const selectMode = Number(value)
   if (isMine.value) personalQueue.value = selectMode
-  putConfigByIpc('settings.user.selectMode', selectMode)
-  getTags(name, selectMode)
-  mode.value = option.label as string
+  else queryQueue.value = selectMode
 }
 
 const notesStore = usePlayerNotesStore()
-/** 当前登录的召唤师（判断"查询对象是不是我自己"，被动追踪只在查自己时触发） */
-const { summoner: myGameStateSummoner } = useGameState()
 /** 当前玩家是否已有手动备注（决定标签行在无系统标签时是否仍展示备注 chip） */
 const hasNote = computed(() => !!summoner.value.puuid && !!notesStore.getNote(summoner.value.puuid))
 
 const tags = ref<RankTag[]>([])
+let tagRequest = 0
 const getTags = async (name: string, mode: number) => {
-  const user_tag = await invoke<UserTag>('get_user_tag_by_name', { name, mode })
-  tags.value = user_tag.tag
-  recentData.value = user_tag.recentData
+  const token = ++tagRequest
+  const season = recordSeason.value
+  const current = () =>
+    token === tagRequest &&
+    name === targetName.value &&
+    showRecent.value &&
+    season === recordSeason.value &&
+    mode === activeQueue.value
+  recentLoading.value = true
+  lookupError.value = ''
+  tags.value = []
+  recentData.value = defaultRecentData()
+  try {
+    const userTag = await invoke<UserTag>('get_user_tag_by_name', { name, mode, season })
+    if (!current()) return
+    if (!userTag?.recentData) throw new Error('近期表现暂不可用')
+    tags.value = userTag.tag || []
+    recentData.value = userTag.recentData
+  } catch {
+    if (current()) lookupError.value = '近期表现暂不可用，请稍后重试'
+    return
+  } finally {
+    if (current()) recentLoading.value = false
+  }
 
   // 被动追踪备注遇见记录：仅当查询对象是"我自己"时才扫描同场玩家映射，
   // 避免把两个陌生人之间的同场误记成"我的遇见"（见 utils/autoTrackEncounters.ts）。

@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('@renderer/composables/useGameState', () => ({ useGameState: vi.fn() }))
 import { augmentStats, championStats, selectHexGames, summary } from './hexaram'
+import { auditHistory } from './historyAudit'
 import { queueIdToOpggMode } from './opgg'
 import type { Game } from '@renderer/types/domain/match'
 function game(
@@ -31,6 +32,32 @@ function game(
   } as Game
 }
 describe('Hexaram personal statistics', () => {
+  it('keeps unknown dates at the end of the archive and out of bounded time windows', () => {
+    const missing = game(1, 1, true)
+    missing.gameCreationDate = 'invalid'
+    const known = game(2, 2, false)
+    expect(selectHexGames([missing, known]).map(g => g.gameId)).toEqual([2, 1])
+    expect(selectHexGames([missing, known], 0, 0, 1)).toEqual([known])
+  })
+  it('counts a remake flagged only in the detail even with incomplete participant fields', () => {
+    const ordinary = game(1, 1, true)
+    const peak = game(2, 1, false, [], 2410)
+    const classic = game(3, 2, true, [], 2450)
+    const remake = game(4, 3, false, [], 2410)
+    remake.gameDetail = {
+      participants: [{}, { stats: { gameEndedInEarlySurrender: true } }]
+    } as Game['gameDetail']
+    const archive = [ordinary, peak, classic, remake, classic]
+    expect(auditHistory(archive)[0]).toMatchObject({
+      total: 4,
+      completed: 3,
+      early: 1,
+      ordinary: 1,
+      peak: 1,
+      classic: 1
+    })
+    expect(summary(selectHexGames(archive))).toMatchObject({ games: 3, wins: 2, losses: 1 })
+  })
   it('excludes remakes before recent slicing and all aggregate metrics while retaining opt-in originals', () => {
     const normal = game(1, 1, false, [10]),
       remake = game(2, 2, true, [20])

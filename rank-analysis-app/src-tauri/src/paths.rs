@@ -193,9 +193,7 @@ mod tests {
 
         assert_eq!(
             dir,
-            PathBuf::from(
-                "/Users/me/Library/Application Support/com.hexaram.ra.app"
-            )
+            PathBuf::from("/Users/me/Library/Application Support/com.hexaram.ra.app")
         );
     }
 
@@ -203,17 +201,14 @@ mod tests {
     fn unix_config_dir_should_live_under_dot_config() {
         let dir = config_dir_unix(Path::new("/home/me"));
 
-        assert_eq!(
-            dir,
-            PathBuf::from("/home/me/.config/com.hexaram.ra.app")
-        );
+        assert_eq!(dir, PathBuf::from("/home/me/.config/com.hexaram.ra.app"));
     }
 
     #[test]
     fn cache_file_should_be_namespaced_inside_temp_dir() {
         let path = cache_file_in(Path::new("/tmp"), "opgg_ranked.json");
 
-        assert_eq!(path, PathBuf::from("/tmp/rank-analysis-opgg_ranked.json"));
+        assert_eq!(path, PathBuf::from("/tmp/hexaram-ra-opgg_ranked.json"));
     }
 
     // 本模块存在的全部理由：路径不能依赖 CWD。相对路径一旦回归，下面两条立刻变红。
@@ -240,7 +235,7 @@ mod tests {
         assert_eq!(dir.parent(), Some(std::env::temp_dir().as_path()));
         assert_eq!(
             dir.file_name().and_then(|n| n.to_str()),
-            Some("rank-analysis-builds")
+            Some("hexaram-ra-builds")
         );
     }
 
@@ -257,10 +252,10 @@ mod tests {
     }
 
     #[test]
-    fn config_file_should_be_named_config_yaml() {
+    fn config_file_should_be_named_hexaram_config_yaml() {
         assert_eq!(
             config_file().file_name().and_then(|n| n.to_str()),
-            Some("config.yaml")
+            Some("hexaram-config.yaml")
         );
     }
 

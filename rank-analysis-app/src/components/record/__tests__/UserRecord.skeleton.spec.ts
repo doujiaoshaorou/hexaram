@@ -3,9 +3,10 @@
  *
  * 守护：数据回来前渲染骨架而非默认假值；切换玩家回到骨架；请求失败回落默认渲染。
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { ref } from 'vue'
 import naive from 'naive-ui'
 import RankCard from '../RankCard.vue'
 import RecentStatsTable from '../RecentStatsTable.vue'
@@ -42,6 +43,11 @@ vi.mock('vue-router', async importOriginal => {
 
 // 静态导入（vi.mock 会被提升到其前）：编译耗时计入收集阶段，不占用例超时
 import UserRecord from '../UserRecord.vue'
+
+enableAutoUnmount(afterEach)
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 const stubs = {
   RelationshipPanel: true,
@@ -135,6 +141,65 @@ describe('UserRecord.vue 骨架屏', () => {
     const w = mount(UserRecord, { global: { plugins: [naive], stubs } })
     await flushPromises()
     expect(loadingStates(w)).toEqual({ identity: false, rank: [false, false], recent: false })
+    w.unmount()
+  })
+
+  it('switches regions for the same name and ignores a late region label', async () => {
+    const delayed = deferred<unknown>()
+    h.invoke.mockImplementation(async cmd =>
+      cmd === 'get_sgp_regions' ? delayed.promise : answer(cmd)
+    )
+    const w = mount(UserRecord, { global: { plugins: [naive], stubs } })
+    await flushPromises()
+    h.route!.query = { name: 'Alpha#1', region: 'NJ100' }
+    await flushPromises()
+    expect(w.findComponent(RecentStatsTable).exists()).toBe(false)
+    h.route!.query = { name: 'Alpha#1' }
+    await flushPromises()
+    delayed.resolve([{ label: '联盟二区', value: 'NJ100' }])
+    await flushPromises()
+    expect(w.text()).toContain('联盟一区')
+    expect(w.findComponent(RecentStatsTable).exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('clears the old player if the next lookup fails', async () => {
+    h.invoke.mockImplementation(async cmd => answer(cmd))
+    const w = mount(UserRecord, { global: { plugins: [naive], stubs } })
+    await flushPromises()
+    expect(w.text()).toContain('Alpha')
+    h.invoke.mockRejectedValueOnce(new Error('offline'))
+    h.route!.query = { name: 'Beta#2' }
+    await flushPromises()
+    expect(w.text()).not.toContain('Alpha')
+    expect(w.text()).toContain('Beta')
+    w.unmount()
+  })
+
+  it('refetches recent stats for the selected season and ignores a late previous season', async () => {
+    const season = ref(16)
+    const slow = deferred<unknown>()
+    h.invoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'get_user_tag_by_name') {
+        if (args.season === 16) return slow.promise
+        return { tag: [], recentData: { selectWins: 4, selectLosses: 6 } }
+      }
+      return answer(cmd)
+    })
+    const w = mount(UserRecord, {
+      global: { plugins: [naive], stubs, provide: { recordSeason: season, queryQueue: ref(2400) } }
+    })
+    await flushPromises()
+    expect(h.invoke).toHaveBeenCalledWith(
+      'get_user_tag_by_name',
+      expect.objectContaining({ season: 16, mode: 2400 })
+    )
+    season.value = 15
+    await flushPromises()
+    slow.resolve({ tag: [], recentData: { selectWins: 20, selectLosses: 0 } })
+    await flushPromises()
+    expect(w.findComponent(RecentStatsTable).props('recentData').selectWins).toBe(4)
+    expect(w.findComponent(RecentStatsTable).props('loading')).toBe(false)
     w.unmount()
   })
 })

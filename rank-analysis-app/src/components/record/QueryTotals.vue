@@ -10,6 +10,7 @@ const route = useRoute()
 const name = String(route.query.name || '')
 const region = String(route.query.region || '')
 const queue = inject('queryQueue', ref(0))
+const season = inject('recordSeason', ref(0))
 const state = ref({ games: [] as Game[], next: 0, exhausted: false })
 const loading = ref(false),
   error = ref('')
@@ -22,7 +23,7 @@ onBeforeUnmount(() => {
 async function loadMore() {
   if (loading.value || state.value.exhausted) return
   const token = generation,
-    key = JSON.stringify([name, region, queue.value])
+    key = JSON.stringify([name, region, queue.value, season.value])
   loading.value = true
   error.value = ''
   try {
@@ -30,6 +31,7 @@ async function loadMore() {
       name,
       region,
       queue: queue.value,
+      season: season.value,
       champion: -1,
       begIndex: state.value.next,
       pageSize: 100
@@ -53,12 +55,12 @@ async function loadMore() {
   }
 }
 watch(
-  queue,
+  [queue, season],
   () => {
     generation++
     loading.value = false
     error.value = ''
-    state.value = queryTotals.get(JSON.stringify([name, region, queue.value])) || {
+    state.value = queryTotals.get(JSON.stringify([name, region, queue.value, season.value])) || {
       games: [],
       next: 0,
       exhausted: false
@@ -69,7 +71,12 @@ watch(
 )
 </script>
 <template>
-  <n-card title="历史表现" size="small" :bordered="false" class="query-totals">
+  <n-card
+    :title="season > 0 ? 'S' + season + ' 历史表现' : season < 0 ? '版本未知' : '历史表现'"
+    size="small"
+    :bordered="false"
+    class="query-totals"
+  >
     <div class="totals-grid">
       <span
         >正常对局场数<b>{{ total.games }}</b></span

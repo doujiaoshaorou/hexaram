@@ -1,31 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { getMayhem, augmentTier, type MayhemData } from '@renderer/services/mayhem'
+import { computed } from 'vue'
+import {
+  augmentsByChampion,
+  augmentTier,
+  mayhemData as data,
+  mayhemError as error
+} from '@renderer/services/mayhem'
 import { assetPrefix } from '@renderer/services/http'
 const props = defineProps<{ championId: number }>()
-const data = ref<MayhemData | null>(null),
-  error = ref(false)
-const rows = computed(() =>
-  [...(data.value?.augments || [])]
-    .filter(a => a.champions.some(c => c.id === props.championId))
-    .sort((a, b) => {
-      const x = a.champions.find(c => c.id === props.championId)!,
-        y = b.champions.find(c => c.id === props.championId)!
-      return x.tier - y.tier || y.performance - x.performance
-    })
-    .slice(0, 5)
-)
-onMounted(async () => {
-  try {
-    data.value = await getMayhem()
-  } catch {
-    error.value = true
-  }
-})
+const rows = computed(() => (augmentsByChampion.value.get(props.championId) || []).slice(0, 5))
 const title = (
   a: (typeof rows.value)[number]
 ) => `${a.name} · ${augmentTier(a.champions.find(c => c.id === props.championId)?.tier ?? a.tier)} 级
-${a.desc.replace(/<[^>]*>/g, '')}`
+${(a.desc || '').replace(/<[^>]*>/g, '')}`
 </script>
 <template>
   <div class="five">

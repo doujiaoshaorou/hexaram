@@ -186,6 +186,16 @@ impl LcuListener {
             // 检查是否也是 data 字段，有些事件结构不一样
             let data = event.get("data");
 
+            if uri == "/lol-end-of-game/v1/eog-stats-block" {
+                if event["eventType"] != "Delete"
+                    && data.is_some_and(crate::command::hexaram::settlement::observe)
+                {
+                    use tauri::Emitter;
+                    let _ = self.app_handle.emit("hex-settlement-ready", ());
+                }
+                return;
+            }
+
             // 如果是 phase 变化事件，更新缓存
             if uri == "/lol-gameflow/v1/gameflow-phase" {
                 if let Some(phase) = data.and_then(|d| d.as_str()) {

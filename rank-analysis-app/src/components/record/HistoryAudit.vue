@@ -1,12 +1,26 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { personal, selectHexGames } from '@renderer/services/hexaram'
+import { computed, ref, watch } from 'vue'
+import { hexModes, selectHexGames } from '@renderer/services/hexaram'
+import {
+  seasonBreakdown,
+  seasonGames,
+  selectedSeasonId,
+  seasonLabel,
+  currentSeason,
+  seasonChoice
+} from '@renderer/services/personalSeason'
 import { auditHistory, isEarlyEnd } from '@renderer/services/historyAudit'
+const props = withDefaults(defineProps<{ queue?: number }>(), { queue: 0 })
+const mode = computed(() => hexModes.find(o => o.value === props.queue)?.label)
 const opened = ref(false),
   selected = ref('')
 const rows = computed(() =>
-  auditHistory(selectHexGames(personal.value?.games || [], 0, 0, 0, 0, true))
+  auditHistory(selectHexGames(seasonGames.value, props.queue, 0, 0, 0, true))
 )
+const seasons = computed(() => seasonBreakdown(props.queue))
+watch([selectedSeasonId, () => props.queue], () => {
+  selected.value = ''
+})
 const early = computed(() => rows.value.reduce((n, r) => n + r.early, 0))
 const normal = computed(() => rows.value.reduce((n, r) => n + r.completed, 0))
 const details = computed(
@@ -15,11 +29,8 @@ const details = computed(
 </script>
 <template>
   <div class="audit-entry">
-    <p>
-      正常对局 {{ normal }} 场；另保留
-      {{ early }} 场重开局，不计入场次、胜率、KDA、英雄和海克斯统计。
-    </p>
-    <n-button size="small" @click="opened = true">按赛段核对场数</n-button>
+    <p>{{ mode }} · 已排除 {{ early }} 场重开局</p>
+    <n-button size="small" @click="opened = true">按赛季核对场数</n-button>
   </div>
   <n-modal
     v-model:show="opened"
@@ -27,9 +38,37 @@ const details = computed(
     title="历史场数核对"
     style="width: min(900px, 94vw); max-height: 85vh; overflow: auto"
   >
-    <p>
-      全部海克斯模式 · 默认统计正常对局。重开依据客户端提前结束标记，原始记录保留，不按时长猜测。
-    </p>
+    <p>{{ mode }} · 各赛季归档明细。选择赛季可在下方查看赛段和重开局。</p>
+    <div style="overflow-x: auto">
+      <table>
+        <thead>
+          <tr>
+            <th>赛季</th>
+            <th>正常场数</th>
+            <th>胜 / 负</th>
+            <th>胜率</th>
+            <th>重开</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="s in seasons" :key="s.id">
+            <td>
+              <n-button
+                size="small"
+                :type="s.id === selectedSeasonId ? 'primary' : 'default'"
+                @click="seasonChoice = s.id === currentSeason && s.id > 0 ? 'current' : s.id"
+                >{{ s.label }}</n-button
+              >
+            </td>
+            <td>{{ s.games }}</td>
+            <td>{{ s.wins }} / {{ s.losses }}</td>
+            <td>{{ s.winRate === null ? '—' : (s.winRate * 100).toFixed(2) + '%' }}</td>
+            <td>{{ s.early }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>{{ seasonLabel }} · {{ normal }} 场正常对局</h3>
     <div style="overflow-x: auto">
       <table>
         <thead>
@@ -56,14 +95,12 @@ const details = computed(
         </tbody>
       </table>
     </div>
-    <p>
-      自动核对已归档记录；尚未接入掌盟官方统计接口。客户端结算累计胜负的计数范围独立，不作为跨赛段总数。
-    </p>
+    <p>以上统计只包含本机有明细的对局。重开以客户端提前结束标记为准，不按时长推断。</p>
     <details>
       <summary>赛段依据</summary>
       <p>
-        S15 第三赛段：15.17–15.24；S16
-        第一赛段：16.1–16.8；第二赛段：16.9–16.14；第三赛段：16.15–16.24。版本未知单列。
+        按对局游戏版本区分赛季。S15 第三赛段为 15.17–15.24。S16 三个赛段依次为
+        16.1–16.8、16.9–16.14、16.15–16.24。无法识别的版本单列。
       </p>
     </details>
     <section v-if="selected">

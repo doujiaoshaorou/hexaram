@@ -41,6 +41,7 @@
 pub mod ai;
 pub mod champion_roles;
 pub mod hexaram;
+pub mod mayhem_items;
 pub mod asset;
 pub mod bp;
 pub mod bp_suggest;

@@ -9,13 +9,23 @@
  * @module components/SideNavigation
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
+import type { Ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import naive from 'naive-ui'
 
+const h = vi.hoisted(() => ({ summoner: null as unknown as Ref<Record<string, unknown> | null> }))
+vi.mock('@renderer/composables/useGameState', async () => {
+  const { ref } = await import('vue')
+  h.summoner = ref(null)
+  const currentPhase = ref(null)
+  return { useGameState: () => ({ summoner: h.summoner, currentPhase }) }
+})
+
 vi.mock('@renderer/services/ipc', () => ({
   getConfigByIpc: vi.fn(),
-  putConfigByIpc: vi.fn(() => Promise.resolve())
+  putConfigByIpc: vi.fn(() => Promise.resolve()),
+  launchLeagueByIpc: vi.fn(() => Promise.resolve())
 }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({
@@ -27,10 +37,42 @@ vi.mock('@tauri-apps/api/window', () => ({
 
 import { useCloudSyncStore } from '@renderer/pinia/cloudSync'
 import SideNavigation from '../SideNavigation.vue'
+import router from '../../router'
+import { launchLeagueByIpc } from '@renderer/services/ipc'
 
 describe('SideNavigation 设置导航项的待裁决角标', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    h.summoner.value = null
+  })
+
+  it('keeps the client launcher visible on each offline menu page', async () => {
+    const wrapper = mount(SideNavigation, { global: { plugins: [naive] } })
+    const previous = router.currentRoute.value
+    for (const path of ['/MyRecords', '/Performance', '/Champions', '/Settings/General']) {
+      router.currentRoute.value = { ...previous, path }
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('.status-icons [aria-label="启动客户端"]').exists()).toBe(true)
+      expect(wrapper.find('.nav-items').text()).not.toContain('启动客户端')
+    }
+    router.currentRoute.value = previous
+    const button = wrapper.find('.status-icons [aria-label="启动客户端"]')
+    expect(button.attributes('disabled')).toBeUndefined()
+    await button.trigger('click')
+    await flushPromises()
+    expect(launchLeagueByIpc).toHaveBeenCalledTimes(1)
+    expect(button.attributes('disabled')).toBeDefined()
+    expect(button.attributes('aria-label')).toBe('正在启动客户端…')
+    h.summoner.value = { gameName: '玩家', tagLine: '123', puuid: 'me' }
+    await flushPromises()
+    expect(button.classes()).toContain('status-icon-btn--on')
+    expect(button.attributes('disabled')).toBeUndefined()
+    const push = vi.spyOn(router, 'push').mockResolvedValue(undefined)
+    await button.trigger('click')
+    expect(push).toHaveBeenCalledWith({ path: '/MyRecords' })
+    expect(launchLeagueByIpc).toHaveBeenCalledTimes(1)
+    push.mockRestore()
+    wrapper.unmount()
   })
 
   it('pendingCloudConfig 有值时展示角标', async () => {

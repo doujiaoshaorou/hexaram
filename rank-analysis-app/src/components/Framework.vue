@@ -40,8 +40,8 @@
 
 <script setup lang="ts">
 import { usePersonalHistory } from '@renderer/services/hexaram'
-usePersonalHistory()
-import { computed } from 'vue'
+import { startMayhemRefresh } from '@renderer/services/mayhem'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useMessage } from 'naive-ui'
@@ -86,6 +86,14 @@ const isSettingsRoute = computed(() => route.path.startsWith('/Settings'))
  * 独立窗口通过窗口标签前缀 'match-detail-' 识别，用于多开战绩查看
  */
 const isStandaloneDetailWindow = computed(() => currentWindow.label.startsWith('match-detail-'))
+if (!isStandaloneDetailWindow.value) {
+  usePersonalHistory()
+  let stopMayhemRefresh: (() => void) | undefined
+  onMounted(() => {
+    stopMayhemRefresh = startMayhemRefresh()
+  })
+  onUnmounted(() => stopMayhemRefresh?.())
+}
 
 /**
  * 初始化游戏状态监听

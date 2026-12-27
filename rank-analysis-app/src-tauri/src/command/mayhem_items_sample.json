@@ -1,0 +1,347 @@
+[
+  [
+    "$",
+    "section",
+    null,
+    {
+      "className": "w-full bg-gray-0 md:overflow-hidden md:rounded",
+      "children": [
+        [
+          "$",
+          "div",
+          null,
+          {
+            "className": "relative flex items-center justify-between after:absolute after:bottom-0 after:left-0 after:right-0 after:block after:h-[1px] after:bg-gray-200 after:content-['']",
+            "children": [
+              "$",
+              "div",
+              null,
+              {
+                "className": "px-3 py-2 text-sm font-bold leading-5 text-gray-900",
+                "children": "核心装备"
+              }
+            ]
+          }
+        ],
+        [
+          "$",
+          "div",
+          null,
+          {
+            "className": "flex items-center justify-between",
+            "children": [
+              "$",
+              "$L5d",
+              null,
+              {
+                "data": [
+                  {
+                    "ids": [
+                      3032,
+                      3085,
+                      3031
+                    ],
+                    "pick_rate": 21.27,
+                    "play": "1,047",
+                    "win_rate": 60.07640878701051,
+                    "metaBuildItems": [
+                      {
+                        "name": "育恩塔尔荒野箭",
+                        "image_url": "https://opgg-static.akamaized.net/meta/images/lol/16.20.1/item/3032.png",
+                        "id": 3032,
+                        "is_mystic": "$undefined"
+                      },
+                      {
+                        "name": "卢安娜的飓风",
+                        "image_url": "https://opgg-static.akamaized.net/meta/images/lol/16.20.1/item/3085.png",
+                        "id": 3085,
+                        "is_mystic": "$undefined"
+                      },
+                      {
+                        "name": "无尽之刃",
+                        "image_url": "https://opgg-static.akamaized.net/meta/images/lol/16.20.1/item/3031.png",
+                        "id": 3031,
+                        "is_mystic": "$undefined"
+                      }
+                    ]
+                  },
+                  {
+                    "ids": [
+                      2523,
+                      3085,
+                      3031
+                    ],
+                    "pick_rate": 9.24,
+                    "play": "455",
+                    "win_rate": 62.857142857142854,
+                    "metaBuildItems": [
+                      {
+                        "name": "海克斯镜片 C44",
+                        "image_url": "https://opgg-static.akamaized.net/meta/images/lol/16.20.1/item/2523.png",
+                        "id": 2523,
+                        "is_mystic": "$undefined"
+                      },
+                      {
+                        "name": "卢安娜的飓风",
+                        "image_url": "https://opgg-static.akamaized.net/meta/images/lol/16.20.1/item/3085.png",
+                        "id": 3085,
+                        "is_mystic": "$undefined"
+                      },
+                      {
+                        "name": "无尽之刃",
+                        "image_url": "https://opgg-static.akamaized.net/meta/images/lol/16.20.1/item/3031.png",
+                        "id": 3031,
+                        "is_mystic": "$undefined"
+                      }
+                    ]
+                  }
+                ],
+                "mode": "aram_mayhem"
+              }
+            ]
+          }
+        ]
+      ]
+    }
+  ],
+  [
+    "$",
+    "section",
+    null,
+    {
+      "className": "w-full bg-gray-0 md:overflow-hidden md:rounded",
+      "children": [
+        [
+          "$",
+          "div",
+          null,
+          {
+            "className": "relative flex items-center justify-between after:absolute after:bottom-0 after:left-0 after:right-0 after:block after:h-[1px] after:bg-gray-200 after:content-['']",
+            "children": [
+              "$",
+              "div",
+              null,
+              {
+                "className": "px-3 py-2 text-sm font-bold leading-5 text-gray-900",
+                "children": "鞋子"
+              }
+            ]
+          }
+        ],
+        [
+          "$",
+          "div",
+          null,
+          {
+            "className": "flex items-center justify-between",
+            "children": [
+              "$",
+              "$L65",
+              null,
+              {
+                "data": [
+                  {
+                    "ids": [
+                      3006
+                    ],
+                    "pick_rate": 90.16999999999999,
+                    "play": "4,855",
+                    "win_rate": 57.13697219361483,
+                    "metaItem": {
+                      "name": "狂战士胫甲",
+                      "image_url": "https://opgg-static.akamaized.net/meta/images/lol/16.20.1/item/3006.png",
+                      "id": 3006,
+                      "is_mystic": false
+                    }
+                  },
+                  {
+                    "ids": [
+                      3008
+                    ],
+                    "pick_rate": 5.52,
+                    "play": "297",
+                    "win_rate": 61.61616161616161,
+                    "metaItem": {
+                      "name": "暴食胫甲",
+                      "image_url": "https://opgg-static.akamaized.net/meta/images/lol/16.20.1/item/3008.png",
+                      "id": 3008,
+                      "is_mystic": false
+                    }
+                  }
+                ],
+                "mode": "aram_mayhem"
+              }
+            ]
+          }
+        ]
+      ]
+    }
+  ],
+  [
+    "$",
+    "section",
+    null,
+    {
+      "className": "w-full bg-gray-0 md:overflow-hidden md:rounded",
+      "children": [
+        [
+          "$",
+          "div",
+          null,
+          {
+            "className": "relative flex items-center justify-between after:absolute after:bottom-0 after:left-0 after:right-0 after:block after:h-[1px] after:bg-gray-200 after:content-['']",
+            "children": [
+              "$",
+              "div",
+              null,
+              {
+                "className": "px-3 py-2 text-sm font-bold leading-5 text-gray-900",
+                "children": "出门装"
+              }
+            ]
+          }
+        ],
+        [
+          "$",
+          "div",
+          null,
+          {
+            "className": "flex items-center justify-between",
+            "children": [
+              "$",
+              "$L66",
+              null,
+              {
+                "data": [
+                  {
+                    "ids": [
+                      1038,
+                      2003,
+                      2003
+                    ],
+                    "pick_rate": 35.47,
+                    "play": "2,043",
+                    "win_rate": 57.95398923152227,
+                    "metaStarterItems": [
+                      [
+                        {
+                          "name": "暴风之剑",
+                          "image_url": "https://opgg-static.akamaized.net/meta/images/lol/16.20.1/item/1038.png",
+                          "id": 1038,
+                          "is_mystic": "$undefined"
+                        },
+                        1
+                      ],
+                      [
+                        {
+                          "name": "生命药水",
+                          "image_url": "https://opgg-static.akamaized.net/meta/images/lol/16.20.1/item/2003.png",
+                          "id": 2003,
+                          "is_mystic": "$undefined"
+                        },
+                        2
+                      ]
+                    ]
+                  },
+                  {
+                    "ids": [
+                      1038
+                    ],
+                    "pick_rate": 9.13,
+                    "play": "526",
+                    "win_rate": 59.6958174904943,
+                    "metaStarterItems": [
+                      [
+                        {
+                          "name": "暴风之剑",
+                          "image_url": "https://opgg-static.akamaized.net/meta/images/lol/16.20.1/item/1038.png",
+                          "id": 1038,
+                          "is_mystic": "$undefined"
+                        },
+                        1
+                      ]
+                    ]
+                  }
+                ],
+                "mode": "aram_mayhem"
+              }
+            ]
+          }
+        ]
+      ]
+    }
+  ],
+  [
+    "$",
+    "section",
+    null,
+    {
+      "className": "w-full bg-gray-0 md:overflow-hidden md:rounded",
+      "children": [
+        [
+          "$",
+          "div",
+          null,
+          {
+            "className": "relative flex items-center justify-between after:absolute after:bottom-0 after:left-0 after:right-0 after:block after:h-[1px] after:bg-gray-200 after:content-['']",
+            "children": [
+              "$",
+              "div",
+              null,
+              {
+                "className": "px-3 py-2 text-sm font-bold leading-5 text-gray-900",
+                "children": "装备"
+              }
+            ]
+          }
+        ],
+        [
+          "$",
+          "div",
+          null,
+          {
+            "className": "flex items-center justify-between",
+            "children": [
+              "$",
+              "$L65",
+              null,
+              {
+                "data": [
+                  {
+                    "ids": [
+                      3085
+                    ],
+                    "pick_rate": 70.27,
+                    "play": "4,145",
+                    "win_rate": 59.05910735826296,
+                    "metaItem": {
+                      "name": "卢安娜的飓风",
+                      "image_url": "https://opgg-static.akamaized.net/meta/images/lol/16.20.1/item/3085.png",
+                      "id": 3085,
+                      "is_mystic": false
+                    }
+                  },
+                  {
+                    "ids": [
+                      3031
+                    ],
+                    "pick_rate": 68.67,
+                    "play": "4,051",
+                    "win_rate": 58.47938780548013,
+                    "metaItem": {
+                      "name": "无尽之刃",
+                      "image_url": "https://opgg-static.akamaized.net/meta/images/lol/16.20.1/item/3031.png",
+                      "id": 3031,
+                      "is_mystic": false
+                    }
+                  }
+                ],
+                "mode": "aram_mayhem"
+              }
+            ]
+          }
+        ]
+      ]
+    }
+  ]
+]

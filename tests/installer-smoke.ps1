@@ -18,13 +18,15 @@ $startMenu = Join-Path $qa 'start-menu'
 $product = "Hexaram Installer QA $id"
 $qaBinaryName = "hexaram-installer-qa-$id"
 New-Item -ItemType Directory -Path $qa,$source,$desktop,$startMenu -Force | Out-Null
-foreach ($folder in @('hexaram-data/nested', 'user-data/archives')) {
+foreach ($folder in @('hexaram-data/nested','hexaram-data/recovery', 'user-data/archives')) {
   New-Item -ItemType Directory -Path (Join-Path $source $folder) -Force | Out-Null
 }
 $fixtures = @{
   'hexaram-config.yaml' = 'theme: dark'
   'device_id' = 'installer-qa-device'
   'hexaram-data/nested/history.json' = '{"games":[]}'
+  'hexaram-data/TEST-qa.json' = '{"schema":1,"games":[{"gameId":21}],"clientChecks":{"21":[6,5]},"recovery":{"retryAfter":{"23":0}}}'
+  'hexaram-data/recovery/TEST-qa.json' = '{"schema":1,"region":"TEST","puuid":"qa","ids":[20,21]}'
   'user-data/archives/legacy.json' = '{"legacy":true}'
 }
 foreach ($name in $fixtures.Keys) { [IO.File]::WriteAllText((Join-Path $source $name), $fixtures[$name]) }
@@ -94,7 +96,9 @@ Assert-Shortcuts
 Write-Output 'PASS: English default install folder, portable data migration, desktop/start-menu shortcuts'
 [IO.File]::WriteAllText((Join-Path $installed 'hexaram-config.yaml'), 'theme: installed-setting')
 $fixtures['hexaram-config.yaml'] = 'theme: installed-setting'
-Run-QAInstaller $next "/S /UPDATE /D=$installed"
+$fixtures['hexaram-data/recovery/TEST-qa.json'] = '{"schema":1,"region":"TEST","puuid":"qa","ids":[20,21,22]}'
+[IO.File]::WriteAllText((Join-Path $installed 'hexaram-data/recovery/TEST-qa.json'), $fixtures['hexaram-data/recovery/TEST-qa.json'])
+Run-QAInstaller $next "/S /D=$installed"
 Assert-Data $fixtures
 Assert-Shortcuts
 $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
@@ -121,6 +125,7 @@ Write-Output 'PASS: uninstall removes program/shortcuts and preserves both insta
 $installed = Join-Path $qa '安装目录 with spaces'
 Run-QAInstaller $first "/S /D=$installed"
 $fixtures['hexaram-config.yaml'] = 'theme: dark'
+$fixtures['hexaram-data/recovery/TEST-qa.json'] = '{"schema":1,"region":"TEST","puuid":"qa","ids":[20,21]}'
 Assert-Data $fixtures
 Assert-Shortcuts
 Run-QAInstaller (Join-Path $installed 'uninstall.exe') "/S _?=$installed"

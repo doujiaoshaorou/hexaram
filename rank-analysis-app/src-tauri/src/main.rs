@@ -170,6 +170,8 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             command::rank::get_win_rate_by_puuid_mode,
             command::hexaram::query_hex_history,
             command::hexaram::get_mayhem_data,
+            command::hexaram::get_hex_game_version,
+            command::mayhem_items::get_mayhem_items,
             command::hexaram::get_hex_champion_pool,
             command::hexaram::sync_hex_history,
             command::hexaram::recover_hex_history,

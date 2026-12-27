@@ -1,5 +1,6 @@
 <template>
-  <n-layout class="record-page" has-sider style="height: 100%" :collapsed="isMobile">
+  <n-skeleton v-if="!queryReady" text :repeat="5" />
+  <n-layout v-else class="record-page" has-sider style="height: 100%" :collapsed="isMobile">
     <n-layout-sider
       :collapsed-width="isMobile ? '100%' : undefined"
       :width="isMobile ? '100%' : undefined"
@@ -11,9 +12,12 @@
         @click="closeQuery"
         >× 关闭查询</n-button
       >
-      <UserRecord v-if="isMine || route.query.name" /><PersonalTotals v-if="isMine" /><QueryTotals
-        v-else-if="route.query.name"
-      />
+      <SeasonPicker v-if="isMobile && (isMine || route.query.name)" />
+      <UserRecord v-if="isMine || route.query.name">
+        <template v-if="isMine" #season
+          ><ClientTotals :queue="personalQueue"
+        /></template> </UserRecord
+      ><PersonalTotals v-if="isMine" /><QueryTotals v-else-if="route.query.name" />
     </n-layout-sider>
     <Transition name="slide-fade" mode="out-in">
       <n-layout-content v-if="!isMobile" class="record-content" style="flex: 3">
@@ -32,9 +36,15 @@
 </template>
 <script lang="ts" setup>
 import { computed, provide, ref } from 'vue'
+import { hexModes, personalQueue } from '@renderer/services/hexaram'
+import { getConfigByIpc, putConfigByIpc } from '@renderer/services/ipc'
+import { useMessage } from 'naive-ui'
+import { selectedSeasonId, currentSeason } from '@renderer/services/personalSeason'
+import ClientTotals from '../components/record/ClientTotals.vue'
+import SeasonPicker from '../components/record/SeasonPicker.vue'
 import QueryTotals from '../components/record/QueryTotals.vue'
 import { useRoute, useRouter } from 'vue-router'
-import { clearQuery } from '../services/queryState'
+import { clearQuery, queryPages } from '../services/queryState'
 import MatchHistory from '../components/record/MatchHistory.vue'
 import AiSearchResults from '../components/record/AiSearchResults.vue'
 import UserRecord from '../components/record/UserRecord.vue'
@@ -50,8 +60,52 @@ function closeQuery() {
   clearQuery()
   void router.replace({ path: '/Record', query: {} })
 }
-provide('queryQueue', ref(0))
 const isMine = computed(() => route.path === '/MyRecords')
+const recordSeason = computed(() =>
+  !isMine.value && currentSeason.value < 0 ? 0 : selectedSeasonId.value
+)
+provide('recordSeason', recordSeason)
+
+// Wait for a saved query preference before starting both the list and the totals.
+// Personal pages have a separate session filter and never inherit this setting.
+const queryReady = ref(true)
+const queryMode = ref(0)
+const message = useMessage()
+if (!isMine.value && route.query.name) {
+  const key = JSON.stringify([
+    String(route.query.name),
+    String(route.query.region || ''),
+    recordSeason.value
+  ])
+  const cached = queryPages.get(key)
+  if (cached) queryMode.value = cached.queue
+  else {
+    queryReady.value = false
+    void getConfigByIpc<number>('settings.user.selectMode')
+      .then(value => {
+        if (value !== undefined && hexModes.some(m => m.value === value)) queryMode.value = value
+      })
+      .catch(() => {
+        /* The all-mode query also works without a saved preference. */
+      })
+      .finally(() => {
+        queryReady.value = true
+      })
+  }
+}
+provide(
+  'queryQueue',
+  computed({
+    get: () => queryMode.value,
+    set: (value: number) => {
+      if (value === queryMode.value || isMine.value) return
+      queryMode.value = value
+      void putConfigByIpc('settings.user.selectMode', value).catch(() =>
+        message.error('模式保存失败')
+      )
+    }
+  })
+)
 /** AI 自然语言搜索原文(Header 超级搜索的 AI 行跳转带入) */
 const aiQuery = computed(() => firstQueryValue(route.query.aiq))
 /** 每次搜索的时间戳,进 key 使「重复搜同一句」也触发重跑 */

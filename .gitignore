@@ -82,6 +82,8 @@ app.log.*
 
 # Hexaram local-only data and development tools
 .tools/
+device_id
+*.exe.sig
 **/target/
 **/gen/
 hexaram-data/

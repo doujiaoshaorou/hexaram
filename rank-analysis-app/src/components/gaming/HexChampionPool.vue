@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { personal, championStats, selectHexGames, hexModes } from '@renderer/services/hexaram'
+import SeasonPicker from '../record/SeasonPicker.vue'
+import { seasonGames, seasonLabel } from '@renderer/services/personalSeason'
+import { championStats, selectHexGames, hexModes } from '@renderer/services/hexaram'
 import { assetPrefix } from '@renderer/services/http'
 import { loadChampionNames, getChampionName } from '@renderer/services/ai/champion-names'
 interface Pool {
@@ -26,7 +28,7 @@ async function refresh() {
     if (!disposed) {
       pool.value = v
       error.value = ''
-      if ([2400, 2410, 2450].includes(v.queue)) queue.value = v.queue
+      if (v.phase === 'ChampSelect' && [2400, 2410, 2450].includes(v.queue)) queue.value = v.queue
     }
   } catch {
     if (!disposed) {
@@ -54,9 +56,7 @@ const live = computed(
 const available = computed(() =>
   [...new Set([pool.value?.current || 0, ...(pool.value?.bench || [])])].filter(Boolean)
 )
-const stats = computed(() =>
-  championStats(selectHexGames(personal.value?.games || [], queue.value))
-)
+const stats = computed(() => championStats(selectHexGames(seasonGames.value, queue.value)))
 const rows = computed(() =>
   live.value
     ? available.value.map(
@@ -97,13 +97,15 @@ const name = (id: number) => (namesReady.value ? getChampionName(id) : String(id
 <template>
   <n-card class="pool-panel" title="推荐英雄" size="small"
     ><template #header-extra
-      ><n-select
-        v-model:value="queue"
-        :options="hexModes"
-        :disabled="live"
-        size="small"
-        style="width: 140px"
-    /></template>
+      ><div class="pool-filters">
+        <SeasonPicker /><n-select
+          v-model:value="queue"
+          :options="hexModes"
+          :disabled="live"
+          size="small"
+          style="width: 140px"
+        /></div
+    ></template>
     <p>
       {{
         live
@@ -137,10 +139,16 @@ const name = (id: number) => (namesReady.value ? getChampionName(id) : String(id
     <p v-if="live && pool?.allies.length">
       队友当前英雄（需要对方同意交换）：{{ pool.allies.map(name).join('、') }}
     </p>
-    <small>基于本人已归档海克斯战绩；高低胜率仅代表历史样本，不保证下一局表现。</small></n-card
+    <small>{{ seasonLabel }} · 仅统计本人已归档的正常对局。高低胜率仅代表历史样本。</small></n-card
   >
 </template>
 <style scoped>
+.pool-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
 .pool-panel {
   margin-bottom: 16px;
 }

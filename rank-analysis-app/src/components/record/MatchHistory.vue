@@ -6,16 +6,18 @@
         <n-select
           v-model:value="filterQueueId"
           placeholder="按模式筛选"
+          aria-label="按模式筛选"
           :options="modeOptions"
           size="small"
           class="filter-select filter-mode"
-          @update:value="handleUpdateValue"
         />
+        <SeasonPicker v-if="isMine || currentSeason > 0" />
         <n-select
           v-model:value="filterChampionId"
           filterable
           :filter="filterChampionFunc"
           placeholder="按英雄筛选"
+          aria-label="按英雄筛选"
           :render-tag="renderSingleSelectTag"
           :render-label="renderLabel"
           :options="championOptions"
@@ -25,12 +27,33 @@
         />
         <n-tooltip trigger="hover">
           <template #trigger>
-            <n-button quaternary circle size="small" class="toolbar-reset" @click="resetFilter">
+            <n-button
+              quaternary
+              circle
+              size="small"
+              class="toolbar-reset"
+              aria-label="清除筛选并保留赛季"
+              @click="resetFilter"
+            >
               <n-icon><RepeatOutline /></n-icon>
             </n-button>
           </template>
-          复位
+          清除筛选并保留赛季
         </n-tooltip>
+      </n-flex>
+
+      <n-flex
+        v-if="isMine && (days || recent || augment)"
+        align="center"
+        :size="8"
+        class="linked-filters"
+      >
+        <span v-if="days">最近 {{ days }} 天</span>
+        <span v-if="recent">最近 {{ recent }} 场</span>
+        <span v-if="augment"
+          >已筛选强化 · {{ recordAssets.augmentDetails.value[augment]?.name || augment }}</span
+        >
+        <n-button text size="small" @click="clearLinked">清除附加筛选</n-button>
       </n-flex>
 
       <!-- 首屏无数据即骨架：onMounted 先 await 模式/英雄选项，那段时间请求尚未发出，
@@ -54,6 +77,11 @@
           </template>
         </n-empty>
       </template>
+      <n-empty
+        v-else-if="games.length === 0"
+        description="当前赛季范围内暂无对局，可切换赛季查看"
+        class="match-history-empty"
+      />
       <TransitionGroup
         v-else
         name="list"
@@ -83,7 +111,9 @@
           :page-slot="10"
           :disabled="isRequestingMatchHostory"
         />
-        <span class="pagination-summary">每页 10 场 · 最近 {{ visibleGames.length }} 场</span>
+        <span class="pagination-summary"
+          >每页 10 场 · {{ isMine ? '共' : '最近' }} {{ visibleGames.length }} 场</span
+        >
         <n-spin v-if="isRefreshing" :size="14" />
       </div>
     </n-flex>
@@ -91,6 +121,9 @@
 </template>
 
 <script setup lang="ts">
+import SeasonPicker from './SeasonPicker.vue'
+import { currentSeason, seasonGames, selectedSeasonId } from '@renderer/services/personalSeason'
+import { seasonFromRoute, selectedSeason } from '@renderer/services/historySeason'
 import { personal, personalQueue, selectHexGames } from '@renderer/services/hexaram'
 import { isEarlyEnd } from '@renderer/services/historyAudit'
 import { queryPages } from '@renderer/services/queryState'
@@ -124,6 +157,16 @@ const route = useRoute()
 const showRemakes = ref(false)
 const isMine = ref(route.path === '/MyRecords')
 const localQueue = inject('queryQueue', ref(0))
+const recordSeason = inject('recordSeason', ref(0))
+const days = ref(Number(route.query.days) || 0)
+const recent = ref(Number(route.query.recent) || 0)
+const augment = ref(Number(route.query.augment) || 0)
+if (isMine.value && route.query.season != null)
+  selectedSeason.value = seasonFromRoute(route.query.season)
+function clearLinked() {
+  days.value = recent.value = augment.value = 0
+  page.value = 1
+}
 const filterQueueId = computed({
   get: () => (isMine.value ? personalQueue.value : localQueue.value),
   set: v => {
@@ -132,12 +175,15 @@ const filterQueueId = computed({
   }
 })
 const filterChampionId = ref(-1)
-const championOptions = ref<championOption[]>([])
+const allHeroes = { value: -1, label: '全部英雄', realName: '', nickname: '' }
+const championOptions = ref<championOption[]>([allHeroes])
 
 const resetFilter = () => {
-  filterQueueId.value = 0
+  const reload = filterQueueId.value === 0
   filterChampionId.value = -1
-  handleUpdateValue()
+  filterQueueId.value = 0
+  clearLinked()
+  if (reload) handleUpdateValue()
 }
 const handleUpdateValue = () => {
   page.value = 1
@@ -156,39 +202,52 @@ const name = ref((route.query.name as string) ?? '')
 const region = ref((route.query.region as string) ?? '')
 
 /** 当前页对局列表（响应式扁平化，便于空态判断） */
+// Apply recent N to this season and mode before individual champion or augment drill-down.
 const ownGames = computed(() =>
   selectHexGames(
-    personal.value?.games || [],
+    seasonGames.value,
     filterQueueId.value,
-    Math.max(0, filterChampionId.value),
-    Number(route.query.days || 0) ? Date.now() - Number(route.query.days) * 86400000 : 0,
-    Number(route.query.recent || 0),
+    0,
+    days.value ? Date.now() - days.value * 86400000 : 0,
+    recent.value,
     showRemakes.value
   ).filter(
     g =>
-      !route.query.augment ||
-      [1, 2, 3, 4, 5, 6].some(
-        i => (g.participants[0].stats as any)[`playerAugment${i}`] === Number(route.query.augment)
-      )
+      (filterChampionId.value <= 0 || g.participants[0].championId === filterChampionId.value) &&
+      (!augment.value ||
+        [1, 2, 3, 4, 5, 6].some(
+          i =>
+            g.participants[0].stats[
+              `playerAugment${i}` as keyof (typeof g.participants)[0]['stats']
+            ] === augment.value
+        ))
   )
 )
-// 这里只限制列表展示；个人归档和累计统计仍使用全部记录。
 const visibleGames = computed<Game[]>(() =>
-  (isMine.value ? ownGames.value : (matchHistory.value?.games?.games ?? []))
-    .filter(g => showRemakes.value || !isEarlyEnd(g))
-    .slice(0, 100)
+  isMine.value
+    ? ownGames.value
+    : (matchHistory.value?.games?.games ?? [])
+        .filter(g => showRemakes.value || !isEarlyEnd(g))
+        .slice(0, 100)
 )
 const pageCount = computed(() => Math.max(1, Math.ceil(visibleGames.value.length / 10)))
 const games = computed(() => visibleGames.value.slice((page.value - 1) * 10, page.value * 10))
 watch(pageCount, count => {
   page.value = Math.min(page.value, count)
 })
-watch([personalQueue, () => personal.value], () => {
+watch([personalQueue, selectedSeasonId, () => personal.value?.account.puuid], () => {
   if (isMine.value) page.value = 1
 })
 
 /** 是否启用了任何筛选条件（用于区分"无数据"与"筛选无结果"） */
-const hasFilter = computed(() => filterChampionId.value > 0 || filterQueueId.value > 0)
+const hasFilter = computed(
+  () =>
+    filterChampionId.value > 0 ||
+    filterQueueId.value > 0 ||
+    !!augment.value ||
+    !!days.value ||
+    !!recent.value
+)
 
 /**
  * 翻页/筛选请求中且已有旧列表：旧列表就地变淡 + 分页旁小转圈，
@@ -208,6 +267,7 @@ const getHistoryMatch = async () => {
       name: name.value,
       begIndex: 0,
       queue: filterQueueId.value,
+      season: recordSeason.value,
       champion: filterChampionId.value,
       pageSize: 100
     })
@@ -239,7 +299,17 @@ watch(
   { immediate: true }
 )
 
-const queryCacheKey = computed(() => JSON.stringify([name.value, region.value]))
+const queryCacheKey = computed(() => JSON.stringify([name.value, region.value, recordSeason.value]))
+let queryReady = false
+watch(
+  [localQueue, recordSeason],
+  ([, season], [, previousSeason]) => {
+    if (!queryReady || isMine.value) return
+    if (season !== previousSeason) matchHistory.value = undefined
+    handleUpdateValue()
+  },
+  { flush: 'sync' }
+)
 onBeforeUnmount(() => {
   disposed = true
   requestGeneration++
@@ -254,11 +324,19 @@ onBeforeUnmount(() => {
   }
 })
 onMounted(async () => {
-  filterChampionId.value = Number(route.query.champion || -1)
-  if (isMine.value && route.query.queue) personalQueue.value = Number(route.query.queue)
+  const linkedChampion = Number(route.query.champion)
+  filterChampionId.value =
+    linkedChampion > 0 && Number.isInteger(linkedChampion) ? linkedChampion : -1
+  if (
+    isMine.value &&
+    route.query.queue &&
+    modeOptions.value.some(m => m.key === Number(route.query.queue))
+  )
+    personalQueue.value = Number(route.query.queue)
   try {
     await initModeOptions()
-    championOptions.value = await invoke<championOption[]>('get_champion_options')
+    const options = await invoke<championOption[]>('get_champion_options')
+    championOptions.value = [allHeroes, ...options.filter(o => o.value > 0)]
   } catch {
     // 选项加载失败不应阻断战绩列表。
   }
@@ -269,13 +347,19 @@ onMounted(async () => {
     page.value = Math.min(saved.page, Math.max(1, Math.ceil(saved.match.games.games.length / 10)))
     filterQueueId.value = saved.queue
     filterChampionId.value = saved.champion
+    queryReady = true
     return
   }
+  queryReady = true
   await getHistoryMatch()
 })
 </script>
 
 <style lang="css" scoped>
+.linked-filters {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
 .ratio-container {
   width: 100%;
   height: 100%;
@@ -334,7 +418,7 @@ onMounted(async () => {
 }
 
 .filter-select.filter-mode {
-  width: 100px;
+  width: 132px;
   margin-left: var(--space-8);
 }
 

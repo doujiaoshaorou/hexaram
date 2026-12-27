@@ -1,6 +1,6 @@
 {
   "productName": "海斗助手",
-  "version": "0.9.3",
+  "version": "0.9.7",
   "identifier": "com.hexaram.ra.app",
   "build": {
     "beforeDevCommand": "npm run dev",

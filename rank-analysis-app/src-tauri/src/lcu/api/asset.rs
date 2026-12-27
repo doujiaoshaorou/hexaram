@@ -446,7 +446,11 @@ async fn init_lcu_assets() {
         .into_iter()
         .map(|augment| Perk {
             id: augment.id,
-            augment_key: if augment.augment_key.is_empty() { None } else { Some(augment.augment_key) },
+            augment_key: if augment.augment_key.is_empty() {
+                None
+            } else {
+                Some(augment.augment_key)
+            },
             name: if augment.name_tra.is_empty() {
                 format!("Augment {}", augment.id)
             } else {
@@ -1092,26 +1096,48 @@ fn get_perk_details(ids: Vec<i64>) -> Vec<AssetDetails> {
         .collect()
 }
 
-fn apply_verified_mayhem_description(detail: &mut AssetDetails, key: &str, raw: &serde_json::Value) {
-    if raw["id"].as_i64()!=Some(detail.id) || raw["key"].as_str()!=Some(key) { return; }
-    if let Some(desc) = raw["tooltip"].as_str().and_then(normalize_asset_text)
-        .or_else(|| raw["desc"].as_str().and_then(normalize_asset_text)) {
-        detail.description=desc;
+fn apply_verified_mayhem_description(
+    detail: &mut AssetDetails,
+    key: &str,
+    raw: &serde_json::Value,
+) {
+    if raw["id"].as_i64() != Some(detail.id) || raw["key"].as_str() != Some(key) {
+        return;
+    }
+    if let Some(desc) = raw["tooltip"]
+        .as_str()
+        .and_then(normalize_asset_text)
+        .or_else(|| raw["desc"].as_str().and_then(normalize_asset_text))
+    {
+        detail.description = desc;
     }
 }
 
 pub async fn enrich_mayhem_details(details: &mut [AssetDetails]) {
-    let keys: HashMap<i64,String> = {
-        let cache=PERK_CACHE.read().unwrap();
-        details.iter().filter_map(|d| cache.get(&d.id).and_then(|p|p.augment_key.as_ref()).map(|k|(d.id,k.clone()))).collect()
+    let keys: HashMap<i64, String> = {
+        let cache = PERK_CACHE.read().unwrap();
+        details
+            .iter()
+            .filter_map(|d| {
+                cache
+                    .get(&d.id)
+                    .and_then(|p| p.augment_key.as_ref())
+                    .map(|k| (d.id, k.clone()))
+            })
+            .collect()
     };
-    if keys.is_empty() { return; }
-    if let Ok(data)=crate::command::hexaram::get_mayhem_data().await {
-        if let Some(augments)=data["augments"].as_array() {
+    if keys.is_empty() {
+        return;
+    }
+    if let Ok(data) = crate::command::hexaram::get_mayhem_data(None).await {
+        if let Some(augments) = data["augments"].as_array() {
             for detail in details {
-                if let Some(key)=keys.get(&detail.id) {
-                    if let Some(raw)=augments.iter().find(|a| a["id"].as_i64()==Some(detail.id)) {
-                        apply_verified_mayhem_description(detail,key,raw);
+                if let Some(key) = keys.get(&detail.id) {
+                    if let Some(raw) = augments
+                        .iter()
+                        .find(|a| a["id"].as_i64() == Some(detail.id))
+                    {
+                        apply_verified_mayhem_description(detail, key, raw);
                     }
                 }
             }
@@ -1194,11 +1220,24 @@ mod tests {
 
     #[test]
     fn mayhem_mechanic_requires_exact_key_not_shared_icon_or_id_alone() {
-        let mut detail=AssetDetails{id:2005,name:"扳机炼狱".into(),description:String::new(),rarity:None};
-        apply_verified_mayhem_description(&mut detail,"ARAM_InfernoTriggered",&serde_json::json!({"id":2005,"key":"MadScientist","desc":"每回合变大变小"}));
+        let mut detail = AssetDetails {
+            id: 2005,
+            name: "扳机炼狱".into(),
+            description: String::new(),
+            rarity: None,
+        };
+        apply_verified_mayhem_description(
+            &mut detail,
+            "ARAM_InfernoTriggered",
+            &serde_json::json!({"id":2005,"key":"MadScientist","desc":"每回合变大变小"}),
+        );
         assert!(detail.description.is_empty());
-        apply_verified_mayhem_description(&mut detail,"ARAM_InfernoTriggered",&serde_json::json!({"id":2005,"key":"ARAM_InfernoTriggered","tooltip":"达到S<attention>评价等级</attention>时施放炼狱扳机"}));
-        assert_eq!(detail.description,"达到S评价等级时施放炼狱扳机");
+        apply_verified_mayhem_description(
+            &mut detail,
+            "ARAM_InfernoTriggered",
+            &serde_json::json!({"id":2005,"key":"ARAM_InfernoTriggered","tooltip":"达到S<attention>评价等级</attention>时施放炼狱扳机"}),
+        );
+        assert_eq!(detail.description, "达到S评价等级时施放炼狱扳机");
     }
 
     fn parse(raw: &str) -> CherryAugment {

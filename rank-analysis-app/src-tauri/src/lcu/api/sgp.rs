@@ -162,7 +162,15 @@ fn i32_at(v: &Value, key: &str) -> i32 {
 fn map_participant(p: &Value) -> Participant {
     // Stats 需要的扁平字段（item0-6/kills/goldEarned/totalHeal/...）SGP 同名存在，
     // 直接反序列化；perkPrimaryStyle/perkSubStyle 已加 default，随后回填。
-    let mut stats: Stats = serde_json::from_value(p.clone()).unwrap_or_default();
+    // Deserialize by reference. Some older archives omit slots or secondary statistics.
+    // Preserve the supplied result and KDA instead of resetting the whole row.
+    let mut stats = Stats::deserialize(p).unwrap_or_else(|_| {
+        let mut fields = serde_json::to_value(Stats::default()).unwrap_or_default();
+        if let (Some(defaults), Some(row)) = (fields.as_object_mut(), p.as_object()) {
+            defaults.extend(row.clone());
+        }
+        serde_json::from_value(fields).unwrap_or_default()
+    });
     if let Some(styles) = p.pointer("/perks/styles").and_then(Value::as_array) {
         stats.perk_primary_style = styles
             .first()
@@ -217,94 +225,101 @@ fn map_identity(p: &Value, platform_id: &str) -> ParticipantIdentity {
 /// [0] 为「我」）；全 10 人放进 `game_detail`（TeamAvatarGroup 用 + `calculate` 算占比）。
 /// 随后本地跑 `enrich_info_cn`（队列中文名）与 `calculate`（占比/MVP），**不触任何 LCU**。
 pub fn map_sgp_to_match_history(raw: &Value, platform_id: &str, my_puuid: &str) -> MatchHistory {
-    let mut games: Vec<Game> = Vec::new();
+    let entries = raw["games"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|g| g.get("json"));
+    map_games(entries, platform_id, my_puuid)
+}
 
-    if let Some(arr) = raw.get("games").and_then(Value::as_array) {
-        for g in arr {
-            let Some(json) = g.get("json") else { continue };
-            let sgp_ps = json
-                .get("participants")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+/// Both the on-disk archive and SGP pages share this mapper. Borrow all raw rows.
+pub(crate) fn map_games<'a>(
+    entries: impl Iterator<Item = &'a Value>,
+    platform_id: &str,
+    my_puuid: &str,
+) -> MatchHistory {
+    let mut games = Vec::with_capacity(entries.size_hint().0);
+    for json in entries {
+        let sgp_ps = json
+            .get("participants")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
 
-            let all_participants: Vec<Participant> = sgp_ps.iter().map(map_participant).collect();
-            let all_identities: Vec<ParticipantIdentity> = sgp_ps
-                .iter()
-                .map(|p| map_identity(p, platform_id))
-                .collect();
-            let me_idx = sgp_ps
-                .iter()
-                .position(|p| p.get("puuid").and_then(Value::as_str) == Some(my_puuid))
-                .unwrap_or(0);
+        let all_participants: Vec<Participant> = sgp_ps.iter().map(map_participant).collect();
+        let all_identities: Vec<ParticipantIdentity> = sgp_ps
+            .iter()
+            .map(|p| map_identity(p, platform_id))
+            .collect();
+        let me_idx = sgp_ps
+            .iter()
+            .position(|p| p.get("puuid").and_then(Value::as_str) == Some(my_puuid))
+            .unwrap_or(0);
 
-            let iso = epoch_ms_to_iso(
-                json.get("gameCreation")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0),
-            );
-            let game_duration = i32_at(json, "gameDuration");
-            let game_mode = json
-                .get("gameMode")
+        let iso = epoch_ms_to_iso(
+            json.get("gameCreation")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+        );
+        let game_duration = i32_at(json, "gameDuration");
+        let game_mode = json
+            .get("gameMode")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let game_type = json
+            .get("gameType")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let map_id = i32_at(json, "mapId");
+        let queue_id = i32_at(json, "queueId");
+        let plat = json
+            .get("platformId")
+            .and_then(Value::as_str)
+            .unwrap_or(platform_id)
+            .to_string();
+
+        let game_detail = GameDetail {
+            end_of_game_result: json
+                .get("endOfGameResult")
                 .and_then(Value::as_str)
                 .unwrap_or("")
-                .to_string();
-            let game_type = json
-                .get("gameType")
+                .to_string(),
+            participant_identities: all_identities.clone(),
+            participants: all_participants.clone(),
+            game_creation_date: iso.clone(),
+            game_duration,
+            game_mode: game_mode.clone(),
+            game_type: game_type.clone(),
+            map_id,
+            queue_id,
+            platform_id: plat.clone(),
+            // SGP 未必提供 gameVersion；缺失时留空，回放可用性判定会据此放行
+            // 而不是武断禁用（见 command::replay::judge_availability）。
+            game_version: json
+                .get("gameVersion")
                 .and_then(Value::as_str)
                 .unwrap_or("")
-                .to_string();
-            let map_id = i32_at(json, "mapId");
-            let queue_id = i32_at(json, "queueId");
-            let plat = json
-                .get("platformId")
-                .and_then(Value::as_str)
-                .unwrap_or(platform_id)
-                .to_string();
+                .to_string(),
+        };
 
-            let game_detail = GameDetail {
-                end_of_game_result: json
-                    .get("endOfGameResult")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                participant_identities: all_identities.clone(),
-                participants: all_participants.clone(),
-                game_creation_date: iso.clone(),
-                game_duration,
-                game_mode: game_mode.clone(),
-                game_type: game_type.clone(),
-                map_id,
-                queue_id,
-                platform_id: plat.clone(),
-                // SGP 未必提供 gameVersion；缺失时留空，回放可用性判定会据此放行
-                // 而不是武断禁用（见 command::replay::judge_availability）。
-                game_version: json
-                    .get("gameVersion")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-            };
-
-            games.push(Game {
-                mvp: String::new(),
-                queue_name: String::new(),
-                game_detail: std::sync::Arc::new(game_detail),
-                game_id: json.get("gameId").and_then(Value::as_i64).unwrap_or(0),
-                game_creation_date: iso,
-                game_duration,
-                game_mode,
-                game_type,
-                map_id,
-                queue_id,
-                platform_id: plat,
-                participant_identities: vec![all_identities
-                    .get(me_idx)
-                    .cloned()
-                    .unwrap_or_default()],
-                participants: vec![all_participants.get(me_idx).cloned().unwrap_or_default()],
-            });
-        }
+        games.push(Game {
+            mvp: String::new(),
+            queue_name: String::new(),
+            game_detail: std::sync::Arc::new(game_detail),
+            game_id: json.get("gameId").and_then(Value::as_i64).unwrap_or(0),
+            game_creation_date: iso,
+            game_duration,
+            game_mode,
+            game_type,
+            map_id,
+            queue_id,
+            platform_id: plat,
+            participant_identities: vec![all_identities.get(me_idx).cloned().unwrap_or_default()],
+            participants: vec![all_participants.get(me_idx).cloned().unwrap_or_default()],
+        });
     }
 
     let mut mh = MatchHistory {
@@ -452,7 +467,10 @@ mod tests {
         let g = &mh.games.games[0];
         assert!(g.participants[0].stats.game_ended_in_early_surrender);
         assert_eq!(g.participants[0].stats.time_ccing_others, Some(12));
-        assert_eq!(g.participants[0].stats.magic_damage_dealt_to_champions, Some(20000));
+        assert_eq!(
+            g.participants[0].stats.magic_damage_dealt_to_champions,
+            Some(20000)
+        );
         assert_eq!(g.participants[0].stats.total_heals_on_teammates, None);
         assert_eq!(g.game_detail.game_version, "16.9.1");
     }
